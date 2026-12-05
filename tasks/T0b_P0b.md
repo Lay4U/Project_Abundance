@@ -1,6 +1,6 @@
 # TASK P0-b (implementer: pi / strata185)
 
-Prereq done: protocol/ (canonical, event Sign/Verify/Seen), internal/store/cas.go. Read docs/STATUS.md, DEVELOPMENT.md §6.1-6.3, §10 "SQLite 스키마 초안", §15 A04/A05/A06.
+Prereq done: protocol/ (canonical, event Sign/Verify/Seen), internal/store/cas.go. Read docs/STATUS.md, DEVELOPMENT.md §6.1-6.3, §10 "SQLite schema draft", §15 A04/A05/A06.
 
 ## Scope
 1. `internal/store/index.go` — SQLite event index using `modernc.org/sqlite` (pure Go, pin exact version in go.mod). Tables `events`, `event_parents`, `artifacts` per §10. `Ingest(e)` = Verify + insert idempotently (duplicate id = no-op, not error). `Rebuild(events)` recreates index from scratch. WAL mode.

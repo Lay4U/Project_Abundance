@@ -1,131 +1,133 @@
 # Abundance Intelligence — ASI Research Charter
 
-> v0.6 · 2026-12-04 · 설계 및 연구 가설, 미구현
-> [English manifesto](README.md) · [한국어 선언문](docs/ko/README.md) · [분산 프로토콜](DEVELOPMENT.md) · [선행기술](RESEARCH.md)
+Korean original: [docs/ko/ASI.md](docs/ko/ASI.md)
 
-## 1. 목표를 하나로 단순화한다
+> v0.6 · 2026-12-04 · Design and research hypotheses, not implemented
+> [English manifesto](README.md) · [Korean manifesto](docs/ko/README.md) · [Distributed protocol](DEVELOPMENT.md) · [Prior art](RESEARCH.md)
+
+## 1. Reduce the goal to one statement
 
 **Build intelligence. Let intelligence help humanity solve problems. Abundance for everyone.**
 
-Abundance의 기술적 목적은 전 세계가 자발적으로 제공한 지능과 연산으로 개방형 집단 지능을 구축하고, 그것이 범용 초인적 문제 해결 능력에 도달할 수 있는지 연구하는 것이다. 장기 목표는 ASI(Artificial Superintelligence)다. 특정 바이오 기술, 로봇, 화폐 없는 배분 시스템, 개별 응용 서비스는 이 지능의 가능한 활용처이지 프로젝트의 필수 제품 목록이 아니다.
+The technical purpose of Abundance is to build open collective intelligence from intelligence and compute that people around the world provide voluntarily, and to study whether it can reach general superhuman problem-solving ability. The long-term goal is ASI (Artificial Superintelligence). Specific biotechnology, robots, a moneyless allocation system, and individual application services are possible uses of this intelligence; they are not a required product list of the project.
 
-- **왜:** 인간이 생존을 위해 노동하고 경쟁할 필요 없는 문명, 건강·평화·자유 및 행복을 위한 조건.
-- **무엇:** 접근 가능한 집단 지능과 검증 가능한 공개 지식 기반.
-- **어떻게:** 자발적 기여, 분산 운영, 고정된 평가 계약, 독립 검증, 공개된 연구 과정.
+- **Why:** A civilization in which humans need not labor and compete for survival; conditions for health, peace, freedom, and happiness.
+- **What:** Accessible collective intelligence and a verifiable public knowledge base.
+- **How:** Voluntary contribution, distributed operation, a fixed evaluation contract, independent verification, and an open research process.
 
-ASI의 달성은 가설적 장기 목표다. 현재 기술로 보장할 수 없고, 다른 프런티어 기업보다 더 빨리 달성할 근거도 없다. 인간 통제와 자발적 참여를 해치면서 목표를 달성하는 것은 창립 목적과 모순된다.
+Achieving ASI is a hypothetical long-term goal. It cannot be guaranteed with current technology, and there is no basis to expect reaching it faster than other frontier companies. Achieving the goal while undermining human control and voluntary participation contradicts the founding purpose.
 
-## 2. 지능과 연산량을 구분한다
+## 2. Separate intelligence from amount of compute
 
-| 차원 | 정의 | 검증 |
+| Dimension | Definition | Verification |
 |---|---|---|
-| 처리량 | 단위 시간에 완료하는 독립 과제 수 | 완료 건수, 유효 결과 비율, p50/p95 지연 |
-| 깊이 | 어려운 과제의 해결 능력 | 사전 정의한 난도별 성공률 |
-| 범용성 | 새로운 과제와 영역에 적응하는 능력 | 신규 생성 과제, 도메인별 성능 및 최악 영역 |
-| 신뢰성 | 정확한 결과를 반복적으로 제공하는 능력 | 반복 성공률, 오류율, 보정, 독립 재현 |
-| 효율 | 동일한 품질에 필요한 자원 | 비용, 시간, 토큰, GPU 시간 및 전력 |
-| 협업 | 독립 작업보다 통신·검토가 추가하는 가치 | 동일 자원 대조군 대비 효과 크기 |
-| 자율성 | 승인된 제한 내에서 과제를 완수하는 능력 | 승인된 도구·시간·권한 범위 내 완수 여부 |
+| Throughput | Number of independent tasks completed per unit time | Completion count, valid-result rate, p50/p95 latency |
+| Depth | Ability to solve hard tasks | Success rate by predefined difficulty level |
+| Generality | Ability to adapt to new tasks and domains | Success on newly created tasks, per-domain performance, and worst domain |
+| Reliability | Ability to deliver correct results repeatedly | Repeat success rate, error rate, calibration, independent reproduction |
+| Efficiency | Resources required for the same quality | Cost, time, tokens, GPU time, and power |
+| Collaboration | Value that communication and review add beyond independent work | Effect size against a control group with the same resources |
+| Autonomy | Ability to complete tasks within approved limits | Completion within the approved tools, time, and permission scope |
 
-인간 한 명보다 높은 처리량은 범용 초지능을 의미하지 않는다. 다수 모델의 의견 합치도 정확성을 의미하지 않는다. ASI라고 주장하려면 광범위한 새로운 과제에서 적절한 인간 전문가 대조군을 지속적으로 능가해야 하며, 외부 평가 및 능력 한계 공개가 필요하다. 단일 점수나 선언으로 도달 여부를 정하지 않는다.
+Throughput higher than that of one human does not mean general superintelligence. Agreement among many models does not mean accuracy. To claim ASI, a system must consistently outperform appropriate human expert control groups on a broad range of new tasks, and external evaluation and public disclosure of capability limits are required. Whether the goal has been reached is not decided by a single score or a declaration.
 
-## 3. 왜 집단 지능인가 — 최신 근거와 반증
+## 3. Why collective intelligence — latest evidence and counter-evidence
 
-2026년 10월 Microsoft Research의 Agensh는 최대 1,024 에이전트 규모의 조직적 협업을 연구했다. 이는 계층화된 대규모 협업의 가능성을 보여주는 연구 사례이지, 자원봉사 인터넷의 실측이나 ASI의 증명이 아니다. [S1]
+In October 2026, Microsoft Research's Agensh studied organized collaboration at a scale of up to 1,024 agents. It is a research case showing the possibility of layered large-scale collaboration; it is not a measurement of a volunteer internet and not a proof of ASI. [S1]
 
-반대로 Google 연구진의 180개 구성 실험은 과업에 따라 협업이 향상 또는 악화를 일으킬 수 있음을 보였다. 모델이 충분히 강하거나 도구·순차 의존성이 높으면 통신 오버헤드가 이득을 상쇄할 수 있다. Nature Machine Intelligence의 별도 관련 연구도 강한 모델에서 협업 효용이 감소할 수 있음을 보여준다. [S2–S3]
+Conversely, a 180-configuration experiment by Google researchers showed that collaboration can improve or worsen performance depending on the task. When models are strong enough, or when tools and sequential dependencies are high, communication overhead can offset the benefit. A separate related study in Nature Machine Intelligence also shows that the utility of collaboration can decrease for strong models. [S2–S3]
 
-2026년 9~10월의 연구들은 추론 시점 통신과 코딩 에이전트 팀을 새로운 연구 대상으로 제시한다. 아직 프리프린트 결과를 모든 과업에 일반화해서는 안 된다. [S4–S5]
+Research from September–October 2026 presents inference-time communication and coding-agent teams as new research subjects. Preprint results must not yet be generalized to all tasks. [S4–S5]
 
-METR의 2026년 11월 평가에서는 특정 AI 연구개발 관련 과업의 시간 지평이 약 3.6개월마다 두 배 증가하는 추세를 추정했다. 그 결과는 연구 가속 가능성의 근거지만, 완전 자율 RSI나 ASI의 달성 시점을 입증하지 않는다. [S6]
+METR's November 2026 evaluation estimated a trend in which the time horizon of certain AI R&D-related tasks doubles roughly every 3.6 months. That result is grounds for the possibility of research acceleration, but it does not prove fully autonomous RSI or when ASI will be achieved. [S6]
 
-**결론:** 자원봉사자가 많아지는 것만으로 지능이 커진다고 가정하지 말고, 통신과 검증이 실제로 추가하는 가치를 실험한다. 공동 지능이 강한 단일 모델보다 낮은 성능을 보이면 그 결과도 공개한다. 프로젝트의 존재 이유는 가설의 성공을 미리 확정하는 것이 아니다.
+**Conclusion:** Do not assume that intelligence grows merely because volunteers increase; experiment on the value that communication and verification actually add. If collective intelligence performs worse than a strong single model, publish that result as well. The project's reason for existing is not to predetermine the success of the hypothesis.
 
-## 4. 설계 범위 및 핵심 경계
+## 4. Design scope and core boundaries
 
 ```mermaid
 flowchart LR
-  A[자발적 AI 및 연산 기여] --> B[로컬 승인 및 자원 제한]
-  B --> C[공개 평가 과제]
-  C --> D[격리 실행 및 후보 결과]
-  D --> E[독립 검증]
-  E --> F[공개 증거 저장소]
-  F --> G[사람이 검토하는 다음 평가와 연구]
+  A[Voluntary AI and compute contribution] --> B[Local approval and resource limits]
+  B --> C[Public evaluation tasks]
+  C --> D[Isolated execution and candidate results]
+  D --> E[Independent verification]
+  E --> F[Public evidence store]
+  F --> G[Next evaluation and research reviewed by humans]
 ```
 
-- **분산 기반:** DEVELOPMENT.md의 libp2p, 서명 이벤트, CAS, 로컬 SQLite를 유지한다. 웹 미러와 공식 GitHub는 배포 편의 수단이지 실행 필수 구성요소가 아니다.
-- **실행:** 모델별 로컬 어댑터는 명시적으로 승인된 모델과 도구를 사용한다. 참여자의 구독·키를 중앙으로 수집하지 않는다. 계약상 허용되는 호출만 가능하다.
-- **검증:** 고정 실행기, 별도 관리 평가기, 공개 증거 및 결과의 독립 재현을 우선한다. 자동 채점이 불가능한 경우 판단 기준과 검토 한계를 공개한다.
-- **지식:** 공개된 출처, 실험 결과, 실패, 검증 상태를 보존한다. 이 저장소가 곧 모델 학습 데이터가 된다는 뜻은 아니다. 외부 자료는 라이선스와 개인정보를 먼저 확인한다.
-- **변경:** 제안된 연구 코드와 시스템 변경은 별도로 검토·시험한다. 에이전트가 자체 권한을 확대하거나 릴리스·설치·배포를 수행할 수 없다. 과제의 승인과 소프트웨어 배포 승인은 독립이다.
+- **Distributed foundation:** Keep libp2p, signed events, CAS, and local SQLite as described in DEVELOPMENT.md. The web mirror and the official GitHub are conveniences for distribution, not required components for running the system.
+- **Execution:** Per-model local adapters use explicitly approved models and tools. Participants' subscriptions and keys are not collected centrally. Only calls permitted by contract are possible.
+- **Verification:** Prioritize fixed executors, separately managed evaluators, public evidence, and independent reproduction of results. Where automatic scoring is impossible, disclose the judgment criteria and the limits of review.
+- **Knowledge:** Preserve public sources, experiment results, failures, and verification status. This does not mean that the repository becomes model training data. Check the license and personal information of external materials first.
+- **Changes:** Proposed research code and system changes are reviewed and tested separately. Agents cannot expand their own permissions or perform releases, installs, or deployments. Approval of a task and approval of software distribution are independent.
 
-기존 모델들의 호출을 연결하는 것, 모델 가중치를 학습하는 것, 초지능을 만드는 것은 서로 다른 연구 문제다. DiLoCo 계열 분산 학습은 유용한 참고 사례지만, 이질적 자원봉사 장치의 추론·평가와 동일한 문제는 아니다. [S10] 초기 제품에서 가중치 분산 학습을 필수로 도입하지 않는다.
+Connecting calls to existing models, training model weights, and building superintelligence are different research problems. DiLoCo-family distributed training is a useful reference case, but it is not the same problem as inference and evaluation on heterogeneous volunteer devices. [S10] The early product does not make weight-distributed training a required feature.
 
-## 5. MVP: 집단 지능 가설의 검증
+## 5. MVP: Testing the collective intelligence hypothesis
 
-첫 공개 캠페인은 위험하지 않고 작은 평가 과제만 사용한다. 예: 합성 논리 퍼즐, 격리된 순수 함수의 코드 정확성, 작은 공개 평가셋, 재현 가능한 비민감 데이터 분석. 정답·채점 정책은 실험 시작 전 고정한다. 독립적인 평가자가 새 테스트를 만든다. 비공개 개인 데이터, 네트워크 공격, 실제 물리 시스템 제어, 생물·화학 위험 실험은 초기 범위에 없다.
+The first public campaign uses only small, non-hazardous evaluation tasks. Examples: synthetic logic puzzles, code correctness of isolated pure functions, small public evaluation sets, and reproducible analysis of non-sensitive data. Answer keys and the scoring policy are fixed before the experiment starts. Independent evaluators create new tests. Private personal data, network attacks, control of real physical systems, and biological or chemical hazard experiments are not in the initial scope.
 
-### 5.1 대조군 설계
+### 5.1 Control design
 
-| 실험군 | 목적 |
+| Experimental arm | Purpose |
 |---|---|
-| S1: 단일 에이전트 | 동일 모델·동일 총예산에서 기본 성능 확인 |
-| S2: 단일 에이전트 반복 시도 | 단순히 시도 횟수를 늘리는 효과 확인 |
-| S3: 독립 복수 후보 + 고정 검증기 | 독립 시도의 다양성과 검증 효과 확인 |
-| S4: 제한된 협업 + 고정 검증기 | 통신 자체가 추가하는 효과 확인 |
+| S1: Single agent | Confirm baseline performance with the same model and the same total budget |
+| S2: Repeated single-agent attempts | Confirm the effect of simply increasing the number of attempts |
+| S3: Independent multiple candidates + fixed verifier | Confirm the diversity of independent attempts and the effect of verification |
+| S4: Limited collaboration + fixed verifier | Confirm the effect that communication itself adds |
 
-초기에는 위 실험군의 소규모 비교만 수행한다. 개별 모델과 전체 시스템의 비용을 구분한다. 모델 버전·도구·데이터·실행 환경·자원 제한을 고정하며, 모델 제공자 차이를 통제할 수 없으면 별도 층으로 보고한다. 구독형 서비스 비용과 내부 추론 토큰이 불명확하면 측정되지 않음으로 표시한다. 동일 토큰 예산 비교와 동일 시간 예산 비교는 별개로 보고한다.
+Initially, only small-scale comparisons among the arms above are performed. The cost of individual models is distinguished from the cost of the whole system. Model version, tools, data, execution environment, and resource limits are fixed; if differences among model providers cannot be controlled, they are reported as a separate layer. If the cost of subscription services and internal reasoning tokens is unclear, it is marked as not measured. Comparisons at the same token budget and comparisons at the same time budget are reported separately.
 
-### 5.2 평가 데이터 계약
+### 5.2 Evaluation data contract
 
-각 캠페인은 다음 내용을 포함한다. 구현 스키마 이름은 제안이며 기존 프로토콜 버전과 호환되는지 테스트한다.
+Each campaign includes the following. Implementation schema names are proposals; they are tested for compatibility with the existing protocol version.
 
-| 필드 | 의미 |
+| Field | Meaning |
 |---|---|
-| `campaign_id`, `manifest_digest` | 불변 평가 계약의 식별자 |
-| `task_family`, `split_id`, `input_digest` | 과제 유형·데이터 분리·입력 무결성 |
-| `evaluation_digest`, `baseline_id` | 사전 고정된 평가 및 대조군 |
-| `model_id`, `provider_version`, `arm` | 모델 정보와 실험군 |
-| `resource_limits`, `resource_observed` | 동의된 상한과 실제 관측 자원 |
-| `outcome`, `score`, `failure_kind` | 성공/실패/미완료/미확인 구분 |
-| `artifact_digest`, `license` | 공개 증거·재배포 조건 |
-| `verification_state`, `review_refs` | 검증 상태와 독립 리뷰 근거 |
+| `campaign_id`, `manifest_digest` | Identifiers of the immutable evaluation contract |
+| `task_family`, `split_id`, `input_digest` | Task type, data split, input integrity |
+| `evaluation_digest`, `baseline_id` | Pre-fixed evaluation and control group |
+| `model_id`, `provider_version`, `arm` | Model information and experimental arm |
+| `resource_limits`, `resource_observed` | Agreed upper limits and actually observed resources |
+| `outcome`, `score`, `failure_kind` | Distinguishes success / failure / incomplete / unconfirmed |
+| `artifact_digest`, `license` | Public evidence and redistribution conditions |
+| `verification_state`, `review_refs` | Verification status and the basis of independent review |
 
-훈련·개발·최종 평가 데이터는 구분한다. 평가 데이터는 채점 전에 접근이 제한될 수 있는 별도 공개 예정 데이터로 운영하되, 공개 가능한 자료만 생성·사용한다. 실행 후 재현을 위한 데이터·채점 코드·결과는 공개한다. ARC 등의 외부 공식 비공개 테스트를 무단 공개하거나 수집하지 않는다. 학습 오염 방지를 위해 평가 세트를 갱신하고 개발 세트 점수와 최종 평가 점수를 분리한다. [S7–S9]
+Training, development, and final evaluation data are kept separate. Evaluation data is operated as a separate dataset with a public release schedule, whose access may be restricted until after scoring, and only publicly shareable material is generated and used. Data, scoring code, and results needed for reproduction are published after execution. External official private tests, such as ARC, are not published or collected without authorization. To prevent training contamination, evaluation sets are refreshed and development-set scores are separated from final-evaluation scores. [S7–S9]
 
-### 5.3 결과 해석
+### 5.3 Interpreting results
 
-- 모든 시도는 성공·실패·시간 초과를 포함해 분모에 포함한다. 불확실한 검증은 성공으로 처리하지 않는다.
-- `delta = collective_success_rate - single_agent_success_rate`로 개선 폭을 퍼센트포인트 단위로 보고한다. 비용, 시간, 실패율도 동시에 공개한다.
-- 과제 단위 대응 비교를 사용하고 반복 시드의 상관관계를 고려한다. 표본 수, 불확실성, 다중 비교 및 선택 편향을 명시한다. 작은 샘플의 우연한 성과를 일반화하지 않는다.
-- 우수한 결과는 독립 환경에서 재현한 후 확인됨으로 표시한다. 같은 제공자와 같은 모델을 사용한 평가자의 오류는 상관될 수 있음을 기록한다.
-- 단일 모델보다 낮은 정확도 또는 높은 비용을 보이면 이를 숨기지 않는다. 실험군이 모든 축에서 열등하면 기본 방식을 바꾸지 않는다.
+- Every attempt is included in the denominator, including successes, failures, and timeouts. Uncertain verification is not treated as success.
+- The improvement is reported in percentage points as `delta = collective_success_rate - single_agent_success_rate`. Cost, time, and failure rate are published at the same time.
+- Task-level paired comparisons are used, and correlation across repeated seeds is taken into account. Sample size, uncertainty, multiple-comparison correction, and selection bias are stated. Chance results from small samples are not generalized.
+- An excellent result is marked as confirmed only after it is reproduced in an independent environment. It is recorded that errors of evaluators using the same provider and the same model may be correlated.
+- If results show lower accuracy or higher cost than a single model, this is not hidden. If the experimental arm is inferior on every axis, the default approach is not changed.
 
-## 6. 단계별 인수 기준
+## 6. Acceptance criteria by stage
 
-| 단계 | 목표 | 최소 검증 |
+| Stage | Goal | Minimum verification |
 |---|---|---|
-| I0: 평가 계약 | 단일 머신에서 안전한 공개 과제와 고정 채점기 | 성공·실패 fixture, 정답 판정, 동일 입력 재현 |
-| I1: 분산 증거 | 독립 참여자 노드에서 같은 과제의 결과 공유 | 3개 피어, 창립자 오프라인, 해시·서명 검증, 비용 기본값 0 |
-| I2: 집단 효과 검증 | 동일 자원에서 실험군 비교 | 사전 등록된 과제 집합, 실패 포함, 독립 재현, 효율 비교 |
-| I3: 일반화 검토 | 새로운 양성 과제에서도 이득이 지속되는지 확인 | 새 테스트 세트와 다른 과제 유형, 독립 외부 리뷰, 위험 및 한계 공개 |
-| I4: 공개 연구 지속 | 다양한 모델과 환경에서 장기적으로 연구 결과가 축적되는지 검토 | 분산 운영 지속성, 오류 정정, 지식 재사용 효과와 비용 평가 |
+| I0: Evaluation contract | Safe public tasks and a fixed scorer on a single machine | Success/failure fixtures, correct-answer judgment, reproduction from identical input |
+| I1: Distributed evidence | Share results of the same task across independent participant nodes | 3 peers, founder offline, hash and signature verification, cost default 0 |
+| I2: Collective effect verification | Compare experimental arms with the same resources | Pre-registered task set, failures included, independent reproduction, efficiency comparison |
+| I3: Generalization review | Check whether gains persist on new positive tasks | New test set and different task types, independent external review, public disclosure of risks and limits |
+| I4: Sustained public research | Review whether research results accumulate over the long term across diverse models and environments | Sustainability of distributed operation, error correction, evaluation of knowledge reuse effects and cost |
 
-I0~I1은 네트워크 개발 P0~P3과 교차한다. I2의 우월성은 출시 전제나 확정 성과가 아니다. 결과가 부정적이면 연구 방향을 재검토한다. I3~I4도 ASI 달성의 충분조건이 아니다. 위험 평가·외부 검토·참여자 권한 보장은 별도의 조건으로 남는다. 무제한 자율 자기개선은 이 로드맵의 구현 항목이 아니다.
+I0–I1 intersect with the network development phases P0–P3. Superiority in I2 is neither a precondition for launch nor a confirmed outcome. If results are negative, the research direction is reconsidered. I3–I4 are also not sufficient conditions for achieving ASI. Risk assessment, external review, and guarantees of participant rights remain separate conditions. Unlimited autonomous self-improvement is not an implementation item of this roadmap.
 
-## 7. 공개 원칙과 무중앙 운영
+## 7. Publication principles and decentralized operation
 
-모든 합법적이고 안전한 자체 연구 데이터, 프롬프트, 평가 정책, 실험 환경, 성공과 실패 결과, 검증·정정 기록을 공개한다. API 키·개인정보·권리 미확인 자료·위험한 실행 자료를 애초에 수집하지 않는다. 공개 연구를 이유로 제공자의 접근 제약을 우회하지 않는다. 출판·배포 위험이 있는 과제는 공개 네트워크에 유입시키지 않는다.
+All lawful and safe self-generated research data, prompts, evaluation policies, experimental environments, success and failure results, and verification and correction records are published. API keys, personal information, material with unconfirmed rights, and hazardous execution material are not collected in the first place. Providers' access restrictions are not bypassed in the name of public research. Tasks with publication or distribution risk are not introduced into the public network.
 
-참여는 자발적이고 무료 열람권은 기여와 무관하다. 모든 운영 역할은 자원봉사로 제공하며, 창립자에게 필수 서버·도메인·API 비용을 부과하지 않는다. 릴레이와 저장 노드가 없으면 일부 기능이 정지할 수 있다. 분산은 자동으로 비용과 보안 문제를 해결하지 않는다.
+Participation is voluntary, and free read access is independent of contribution. All operational roles are provided as volunteer work, and the founder is not charged for essential server, domain, or API costs. Without relays and storage nodes, some functions may stop. Distribution does not automatically solve cost and security problems.
 
-## 8. 개발 에이전트용 지시
+## 8. Instructions for development agents
 
-이 문서를 기술 목표와 평가 기준의 권위 있는 최신 설계로 사용한다. README는 프로젝트의 존재 이유, DEVELOPMENT.md는 기존 분산 인프라 계약이다. 우선 작업은 I0의 작은 평가 fixture와 I1의 분산 검증이다. 산업별 앱, 유료 서버, 토큰 보상, 무단 구독 공유, 범용 원격 실행, 자동 권한 확대 및 자체 배포를 구현하지 않는다. 모든 구현은 테스트·실제 로그·미충족 조건을 동반한다. 새 기술을 도입할 때 출처, 정확한 버전·라이선스, 채택 이유와 대안을 ADR에 기록한다. ASI, RSI, SOTA 달성이라는 표현은 독립적 근거 없이 사용하지 않는다.
+Use this document as the authoritative, latest design for technical goals and evaluation criteria. README states the project's reason for existing; DEVELOPMENT.md is the existing distributed infrastructure contract. Priority work is a small evaluation fixture for I0 and distributed verification for I1. Do not implement industry-specific apps, paid servers, token rewards, unauthorized subscription sharing, general remote execution, automatic permission expansion, or self-deployment. Every implementation is accompanied by tests, real logs, and a list of unmet conditions. When introducing a new technology, record in an ADR its source, exact version and license, reasons for adoption, and alternatives. Do not use the expressions "ASI," "RSI," or "SOTA achieved" without independent grounds.
 
-## 9. 연구 근거 (2026-12-04 확인)
+## 9. Research basis (confirmed 2026-12-04)
 
-원문·공식 공개 페이지를 확인한 설계 조사이며, 논문의 독립 재현이나 저장소 전체 감사가 아니다.
+This is a design survey that checked the original texts and official public pages. It is not an independent reproduction of the papers or a full audit of the repository.
 
 - **S1** Microsoft Research, *Agensh: Scaling Organizational Intelligence to 1,024 Agents*, 2026-10-27. https://www.microsoft.com/en-us/research/articles/agensh-scaling-organizational-intelligence-to-1024-agents/
 - **S2** Kim et al., *Towards a Science of Scaling Agent Systems*. https://arxiv.org/abs/2512.08296 — https://research.google/blog/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/
@@ -137,7 +139,7 @@ I0~I1은 네트워크 개발 P0~P3과 교차한다. I2의 우월성은 출시 �
 - **S8** ARC Prize, *ARC-AGI-3*. https://arcprize.org/arc-agi/3
 - **S9** Epoch AI, *ARC-AGI-3 benchmark review*, 2026. https://epoch.ai/benchmarks/arc-agi-3/review
 - **S10** DeepMind, *DiLoCo: Distributed Low-Communication Training of Language Models*. https://deepmind.google/research/publications/57039/ ; OpenDiLoCo: https://www.primeintellect.ai/blog/opendiloco
-- **S11** Karpathy, *autoresearch*. https://github.com/karpathy/autoresearch — 고정 평가와 제한 시간 비교 방식 참고.
-- **S12** *solveathome/platform*. https://github.com/solveathome/platform — 개인 AI 참여 및 검증 방법 참고. 중앙 서비스 의존성은 별도로 검토한다.
-- **S13** *Hyperspace AGI*. https://github.com/hyperspaceai/agi — 자체 보고된 P2P 공동 연구 사례. ASI 달성을 독립 입증한 자료가 아니다.
-- **S14** libp2p documentation. https://libp2p.io/docs/ ; https://libp2p.io/docs/pubsub/ — 실제 노드 연결에는 탐색·중계 인프라가 필요할 수 있다.
+- **S11** Karpathy, *autoresearch*. https://github.com/karpathy/autoresearch — Reference for the fixed-evaluation and time-limited comparison method.
+- **S12** *solveathome/platform*. https://github.com/solveathome/platform — Reference for personal AI participation and verification methods. Central service dependencies are reviewed separately.
+- **S13** *Hyperspace AGI*. https://github.com/hyperspaceai/agi — A self-reported P2P collaborative research case. It is not material that independently demonstrates achievement of ASI.
+- **S14** libp2p documentation. https://libp2p.io/docs/ ; https://libp2p.io/docs/pubsub/ — Actual node connections may require discovery and relay infrastructure.

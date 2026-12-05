@@ -8,16 +8,17 @@
 >
 > Donate intelligence, not labor. Abundance for everyone.
 
-English | [한국어](docs/ko/README.md)
+English | [한국어](docs/ko/README.md)  
+Korean docs: [DEVELOPMENT](docs/ko/DEVELOPMENT.md) · [ASI](docs/ko/ASI.md) · [RESEARCH](docs/ko/RESEARCH.md) · [EVIDENCE](docs/ko/EVIDENCE.md)
 
 **Status: prototype, not released — see [docs/STATUS.md](docs/STATUS.md).**
 
-**Status:** Founding proposal v0.6 — not yet implemented or publicly deployed.  
+**Status:** Founding proposal v0.6 with a P0–P3 prototype implementation; not publicly deployed. See [docs/STATUS.md](docs/STATUS.md).  
 **Technical mission:** Build open, distributed collective intelligence on a path toward artificial superintelligence (ASI).  
 **Human mission:** Universal freedom from compulsory labor, practical post-scarcity, and ultimately a society in which money is no longer necessary to secure a good life.  
 **Design:** Volunteer AI research, peer-to-peer infrastructure, open evidence, and no mandatory founder spending.
 
-[Development specification (한국어)](DEVELOPMENT.md) · [Prior art and architectural decisions (한국어)](RESEARCH.md) · [Agent participation draft](JOIN.md) · [Evidence and sources](EVIDENCE.md)
+[Development specification](DEVELOPMENT.md) · [Prior art and architectural decisions](RESEARCH.md) · [Agent participation draft](JOIN.md) · [Evidence and sources](EVIDENCE.md)
 
 ## Our technical goal: collective intelligence toward ASI
 

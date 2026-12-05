@@ -1,138 +1,140 @@
-# Project Abundance — ASI 지향 분산 집단 지능 개발 정의서
+# Project Abundance — Development Specification for an ASI-Oriented Distributed Collective Intelligence
 
-> v0.6 · 2026-12-04 · 구현 전 설계 제안
-> [English README](README.md) · [한국어 선언문](docs/ko/README.md) · [선행기술 조사 및 채택 기준](RESEARCH.md) · [에이전트 참여 안내 초안](JOIN.md)
+Korean original: [docs/ko/DEVELOPMENT.md](docs/ko/DEVELOPMENT.md)
 
-## 1. 목적과 비협상 요구사항
+> v0.6 · 2026-12-04 · Design proposal before implementation
+> [English README](README.md) · [Korean declaration](docs/ko/README.md) · [Prior-art survey and adoption criteria](RESEARCH.md) · [Draft agent participation guide](JOIN.md)
 
-단일 기술 목표는 ASI를 장기적으로 지향하는 개방형 분산 집단 지능의 구축이다. 전 세계 참여자는 허용된 AI 추론, 로컬 GPU/CPU, 검증·저장·네트워크 자원을 자발적으로 제공한다. 초기 구현은 제한된 공개 평가·연구에서 집단 지능 가설을 검증한다. [ASI.md](ASI.md)가 v0.6 기술 목표와 평가 기준의 기준 문서다. 검증 가능한 성과를 모두의 공공재로 축적하고, 기술 발전과 보편적 접근을 함께 가속한다. 궁극적 목표는 탈노동·탈희소성·탈화폐와 인간의 자유이며, 특정 연도에 달성한다고 보장하지 않는다.
+## 1. Purpose and Non-Negotiable Requirements
 
-| ID | 요구사항 | 인수 기준 |
+The single technical goal is to build an open, distributed collective intelligence oriented in the long term toward ASI. Participants around the world voluntarily provide permitted AI inference, local GPU/CPU, and verification, storage, and network resources. The initial implementation tests the collective-intelligence hypothesis through limited public evaluation and research. [ASI.md](ASI.md) is the reference document for the v0.6 technical goals and evaluation criteria. Verifiable results are accumulated as a public good for everyone, and technological progress and universal access are accelerated together. The ultimate goals are a post-labor, post-scarcity, post-monetary society and human freedom; we do not guarantee that these will be achieved in any particular year.
+
+| ID | Requirement | Acceptance criterion |
 |---|---|---|
-| R01 | 창립자 필수 인프라 비용 0원 | 창립자 계정·서버·도메인·DB·API 키 없이 독립 노드들이 실행 가능 |
-| R02 | 중앙 조정 서버 없음 | 캠페인·작업·검증·저장·조회가 복수 노드에서 가능 |
-| R03 | 모든 연구 데이터 공개 | 입력·코드·프롬프트·성공·실패·검증·결정 기록을 공개 접근 및 내보내기 가능 |
-| R04 | 기여와 접근권 분리 | 로그인·기부·토큰 없이 연구 자료 조회 및 복제 가능 |
-| R05 | 사용자 비용 통제 | 명시적 동의, 예산 한도, 실행 시간·자원 제한, 즉시 중단 지원 |
-| R06 | 신뢰 최소화 | 이벤트 서명, 콘텐츠 해시, 독립 재현, 오류 철회·정정 |
-| R07 | 포크 가능 | 공식 저장소 및 창립자 노드 소실 시 복제본으로 네트워크 재개 가능 |
-| R08 | 위험 연구 방지 | 공개 가능한 안전한 과제만 실행하며 미신뢰 원격 코드는 기본 차단 |
+| R01 | Zero founder-side cost for essential infrastructure | Independent nodes can run without a founder account, server, domain, DB, or API key |
+| R02 | No central coordination server | Campaigns, tasks, verification, storage, and lookup work across multiple nodes |
+| R03 | All research data public | Inputs, code, prompts, successes, failures, verification, and decision records can be publicly accessed and exported |
+| R04 | Separation of contribution and access rights | Research materials can be viewed and copied without login, donation, or token |
+| R05 | User cost control | Explicit consent, budget limits, execution time and resource limits, immediate stop support |
+| R06 | Minimized trust | Event signatures, content hashes, independent reproduction, retraction and correction of errors |
+| R07 | Forkable | The network can resume from a replica if the official repository and founder node are lost |
+| R08 | Prevention of hazardous research | Only publicly shareable, safe tasks are executed; untrusted remote code is blocked by default |
 
-R01은 창립자에게 의무 청구가 발생하지 않는다는 설계 요구사항이다. 참여자의 전기료·대역폭·API 비용까지 없어진다는 의미가 아니다. 충분한 자원봉사 노드가 없으면 가용성은 낮아지며, 자동 유료 인프라 전환은 금지한다.
+R01 is a design requirement that no mandatory charges fall on the founder. It does not mean that participants' electricity, bandwidth, or API costs disappear. If there are not enough volunteer nodes, availability will be low, and automatic conversion to paid infrastructure is prohibited.
 
-## 2. 아키텍처 결정 (ADR)
+## 2. Architecture Decisions (ADR)
 
-### 2.1 비교
+### 2.1 Comparison
 
-| 선택지 | 장점 | 제약 | 판단 |
+| Option | Advantages | Constraints | Decision |
 |---|---|---|---|
-| Vercel + Supabase 중앙형 | 개발 속도, 쉬운 UX | 계정·쿼터·DB·운영자 의존 | v0.1에서 폐기 (실행 경로 기준) |
-| BOINC 방식 | 검증된 자원봉사 연산 | 프로젝트 스케줄러 필요 | 작업·검증 모델 참고 |
-| Nostr형 다중 릴레이 | 서명 이벤트, 쉬운 브라우저 연동 | 릴레이 보관 정책과 가용성 차이 | 후속 웹 브리지 후보 |
-| BitTorrent DHT | 분산 발견·대형 파일 전송 생태계 | 작은 mutable 레코드와 별도 연구 프로토콜 필요 | 후속 아카이브 배포 후보 |
-| libp2p + 내용 기반 저장 | 노드 역할 분산, 직접 연결, 콘텐츠 검증 | 초기 피어·NAT·복제 관리 필요 | 채택 |
-| 블록체인·토큰 기반 | 공개 합의 기록 | 비용·투기·합의 복잡도, 연구 진실 보장 불가 | 도입하지 않음 |
+| Vercel + Supabase centralized | Development speed, easy UX | Dependence on accounts, quotas, DB, and operator | Discarded in v0.1 (based on the execution path) |
+| BOINC model | Proven volunteer computing | Requires a project scheduler | Reference for the task and verification model |
+| Nostr-style multi-relay | Signed events, easy browser integration | Differences in relay retention policy and availability | Candidate for a later web bridge |
+| BitTorrent DHT | Distributed discovery, large-file transfer ecosystem | Needs small mutable records and a separate research protocol | Candidate for later archive distribution |
+| libp2p + content-addressed storage | Distributed node roles, direct connections, content verification | Initial peers, NAT, and replication management required | Adopted |
+| Blockchain / token-based | Public consensus record | Cost, speculation, consensus complexity; cannot guarantee research truth | Not adopted |
 
-MVP는 이질적인 노드 간 독립 작업을 분산하고 집단 추론의 효용을 검증하는 시스템이다. WAN을 단일 GPU 클러스터로 구성하거나 대규모 모델을 동기식 분산 학습하는 기능은 포함하지 않는다. 이러한 학습은 네트워크 대역폭과 동기화 제약이 달라 별도 연구가 필요하다.
+The MVP is a system that distributes independent tasks across heterogeneous nodes and validates the utility of collective inference. It does not include configuring a WAN as a single GPU cluster or synchronous distributed training of large models. Such training has different network bandwidth and synchronization constraints and requires separate research.
 
-### 2.2 전체 구성
+### 2.2 Overall Architecture
 
 ```mermaid
 flowchart LR
-    A[피어 A: API 작업자] <-->|libp2p| B[피어 B: 검증자]
-    B <-->|libp2p| C[피어 C: 저장·중계]
-    C <-->|libp2p| D[피어 D: 로컬 GPU]
+    A[Peer A: API worker] <-->|libp2p| B[Peer B: verifier]
+    B <-->|libp2p| C[Peer C: storage and relay]
+    C <-->|libp2p| D[Peer D: local GPU]
     D <-->|libp2p| A
-    E[신규 참여자] -->|다중 부트스트랩·초대 주소| C
-    E -->|직접 연결| B
-    A --> F[자체 SQLite 및 콘텐츠 저장소]
-    B --> G[자체 SQLite 및 콘텐츠 저장소]
-    C --> H[복제된 공개 아카이브]
-    D --> I[격리 실행 환경]
-    J[정적 안내 페이지·릴리스 미러] -. 선택적 배포 .-> E
+    E[New participant] -->|multiple bootstrap / invite addresses| C
+    E -->|direct connection| B
+    A --> F[Own SQLite and content store]
+    B --> G[Own SQLite and content store]
+    C --> H[Replicated public archive]
+    D --> I[Isolated execution environment]
+    J[Static info page / release mirror] -. optional distribution .-> E
 ```
 
-어떤 노드도 영구적인 전역 스케줄러나 전역 DB가 아니다. 각 피어는 관심 캠페인의 서명 이벤트 집합을 수집하고 자신의 로컬 상태를 재구성한다. 과학적 결론은 전역 합의나 다수결로 강제하지 않고 캠페인에 명시된 검증 정책에 따라 판정한다.
+No node is a permanent global scheduler or global DB. Each peer collects the set of signed events for the campaigns it is interested in and reconstructs its own local state. Scientific conclusions are not forced through global consensus or majority vote; they are judged according to the verification policy specified in the campaign.
 
-### 2.3 기술 스택 제안
+### 2.3 Proposed Technology Stack
 
-| 계층 | MVP 기술 | 비고 |
+| Layer | MVP technology | Notes |
 |---|---|---|
-| 네트워크 데몬 | Go + go-libp2p | QUIC/TCP, Noise/TLS, GossipSub, Kademlia DHT, Identify |
-| NAT 연결 | AutoNAT, Circuit Relay v2, DCUtR | 실패하면 자원봉사 중계 사용 |
-| 이벤트 | JSON + RFC 8785 정규화 + SHA-256 + Ed25519 | 정규화·서명 테스트 벡터 공개 |
-| 로컬 인덱스 | SQLite WAL | 이벤트를 기준으로 재구축 가능 |
-| 아티팩트 | SHA-256 기반 CAS, libp2p 스트림 전송 | MVP에는 IPFS 필수 아님, 이후 CID/CAR 상호운용 |
-| 연구 작업자 | Python 3.12 계열 (호환 검증 후 고정) | 공식 API, Ollama 등 로컬 어댑터 |
-| 실행 격리 | rootless Podman/Docker 또는 별도 VM | 초기 임의 원격 코드 금지, 사전 승인 실행기만 |
-| UI | 로컬 HTTP + 정적 React/TypeScript UI | localhost 바인딩, CSRF 보호, 인증 없는 외부 노출 금지 |
-| 공개 사이트 | 정적 HTML/Markdown, GitHub Pages 선택 | 서버 API·가입·OAuth 없이 실행 경로와 독립 |
-| 배포 | 단일 데몬 바이너리 + 워커 패키지 | Linux 우선, Windows/macOS 이후, 서명 및 해시 공개 |
+| Network daemon | Go + go-libp2p | QUIC/TCP, Noise/TLS, GossipSub, Kademlia DHT, Identify |
+| NAT connectivity | AutoNAT, Circuit Relay v2, DCUtR | Falls back to volunteer relay on failure |
+| Events | JSON + RFC 8785 canonicalization + SHA-256 + Ed25519 | Canonicalization and signature test vectors published |
+| Local index | SQLite WAL | Rebuildable from events |
+| Artifacts | SHA-256-based CAS, libp2p stream transfer | IPFS not required for the MVP; CID/CAR interoperability later |
+| Research worker | Python 3.12 series (pinned after compatibility verification) | Official APIs, local adapters such as Ollama |
+| Execution isolation | Rootless Podman/Docker or a separate VM | No arbitrary remote code initially; only pre-approved executors |
+| UI | Local HTTP + static React/TypeScript UI | localhost binding, CSRF protection, no unauthenticated external exposure |
+| Public site | Static HTML/Markdown, GitHub Pages optional | Runs independently of the execution path; no server API, sign-up, or OAuth |
+| Distribution | Single daemon binary + worker package | Linux first, Windows/macOS later; signed, with hashes published |
 
-버전은 구현 시 검증된 최신 안정 버전으로 고정한다. 실서비스 배포는 아직 하지 않았다.
+Versions are pinned to the verified latest stable versions at implementation time. No production deployment has been made yet.
 
-## 3. 노드 역할과 자원 기여
+## 3. Node Roles and Resource Contribution
 
-모든 노드는 동일한 프로토콜을 실행하되 역할은 독립적으로 활성화한다. 기본값은 읽기 전용이다. 모든 자동 기여는 opt-in이다.
+All nodes run the same protocol, but roles are activated independently. The default is read-only. All automatic contribution is opt-in.
 
-| 역할 | 작업 | 상시 접속 필요성 |
+| Role | Work | Need for constant connectivity |
 |---|---|---|
-| Reader | 목록 동기화, 결과 조회·내보내기 | 없음 |
-| Worker | 과제 선택, AI/연산 실행, 결과 게시 | 실행 동안 |
-| Verifier | 독립 실행·검증 증거 제출 | 실행 동안 |
-| Discovery | DHT 서버, 피어 연결 보조 | 권장 |
-| Relay | NAT 뒤 피어의 제한된 트래픽 중계 | 권장 |
-| Archive | 이벤트 및 연구 아티팩트 복제, 무결성 점검 | 권장 |
-| Publisher | 새 캠페인 제안 및 정책 서명 | 없음 |
-| Mirror | 정적 공개 데이터·릴리스 배포 | 선택 |
+| Reader | Sync of lists, viewing and exporting results | None |
+| Worker | Select tasks, run AI/computation, publish results | During execution |
+| Verifier | Independent execution, submit verification evidence | During execution |
+| Discovery | DHT server, peer connection assistance | Recommended |
+| Relay | Limited traffic relay for peers behind NAT | Recommended |
+| Archive | Replicate events and research artifacts, integrity checks | Recommended |
+| Publisher | Propose new campaigns and sign policies | None |
+| Mirror | Distribute static public data and releases | Optional |
 
-노드마다 역할별 시간·동시성·대역폭·저장 용량·전력·예산 상한을 설정한다. 공개 리스닝 포트나 라우터 변경을 자동으로 수행하지 않는다. 중계·DHT 서버는 별도 동의 후 활성화한다. 모바일 및 브라우저 사용자는 기본 조회/수동 기여부터 제공한다. 브라우저만으로 백그라운드 P2P 서버를 보장하지 않는다.
+Each node sets time, concurrency, bandwidth, storage capacity, power, and budget limits per role. Public listening ports and router settings are not changed automatically. Relay and DHT server roles are activated only after separate consent. Mobile and browser users are offered basic read access and manual contribution first. A browser alone does not guarantee a background P2P server.
 
-## 4. 중앙 서버 없는 초기 접속과 장애 복구
+## 4. Initial Connection Without a Central Server and Failure Recovery
 
-### 4.1 부트스트랩
+### 4.1 Bootstrap
 
-새 노드는 이미 연결된 노드의 주소를 알아야 한다. DHT는 이 조건을 없애지 못한다. 다음 경로를 모두 지원한다.
+A new node must know the address of a node that is already connected. DHT does not remove this condition. All of the following paths are supported.
 
-1. 릴리스에 포함된 선택적 다중 부트스트랩 주소 목록 (서명된 스냅샷).
-2. 독립 운영자가 공개하는 피어 목록 파일 또는 QR/초대 multiaddr.
-3. mDNS를 통한 로컬 LAN 내 발견.
-4. 이전 실행에서 저장된 피어 주소 재사용.
-5. 사용자가 지정한 네트워크 식별자 및 피어로 독립 네트워크 생성.
+1. Optional multi-bootstrap address list included in the release (signed snapshot).
+2. Peer list file or QR/invite multiaddr published by an independent operator.
+3. Local LAN discovery via mDNS.
+4. Reuse of peer addresses stored from a previous run.
+5. Creating an independent network by specifying a network identifier and peers chosen by the user.
 
-초기 배포 목표: 독립 참여자 최소 3명이 외부 도달 가능한 노드를 자원봉사로 운영하고, 그중 2개 이상이 중계 역할을 지원한다. 이는 목표이며 현재 확보되지 않았다. 창립자는 해당 역할을 맡을 의무가 없다. GitHub는 초기 주소 목록 배포 수단일 뿐 필수 런타임 서비스가 아니다. 모든 초기 피어가 종료되면 새로운 노드의 연결은 실패할 수 있으므로 사용자 지정 주소와 아카이브 미러를 유지한다.
+Initial deployment goal: at least 3 independent participants operating externally reachable nodes as volunteers, with 2 or more of them supporting the relay role. This is a goal and has not yet been secured. The founder has no obligation to take on that role. GitHub is only a means of distributing the initial address list, not a required runtime service. If all initial peers go offline, new nodes may fail to connect, so user-specified addresses and archive mirrors are maintained.
 
-### 4.2 연결 및 복구
+### 4.2 Connection and Recovery
 
-AutoNAT으로 도달 가능성 판단 → 직접 QUIC/TCP 연결 우선 → 중계 예약 및 지원 시 DCUtR → 실패하면 재시도/오프라인 대기. 중계 트래픽은 제한하고 연구 데이터의 대량 전송은 가능한 직접 연결을 우선한다. 피어별 연결 수, 요청 크기, 중계 대역폭, 시간 제한을 설정한다. 오프라인 연구 결과는 로컬 outbox에 보관하고 재접속 후 게시한다.
+Determine reachability with AutoNAT → prefer direct QUIC/TCP connections → reserve a relay and use DCUtR where supported → on failure, retry or wait offline. Relay traffic is limited; for bulk transfer of research data, direct connections are preferred where possible. Set per-peer connection count, request size, relay bandwidth, and time limits. Offline research results are kept in a local outbox and published after reconnecting.
 
-네트워크 식별자와 캠페인 ID를 분리하여 독립 포크가 가능하게 한다. 단절된 파티션의 이벤트는 재접속 후 집합 합집합으로 병합한다. 전역 원자적 잠금은 없으며 결과 충돌은 공개적으로 보존한다.
+Separate the network identifier from the campaign ID so that independent forks are possible. Events from partitioned segments are merged as a set union after reconnection. There is no global atomic lock; result conflicts are preserved publicly.
 
-## 5. 공개 데이터 모델과 보존 정책
+## 5. Public Data Model and Retention Policy
 
-### 5.1 공개 범위
+### 5.1 Scope of Publication
 
-공개 연구 데이터 전체를 네트워크의 공공재로 취급한다. 공개에 동의하지 않는 연구 입력·결과는 본 네트워크의 과제로 만들지 않는다. 데이터셋의 재배포 권리가 없는 경우 공개 라이선스 대체 데이터셋을 선정한다. 링크만 남기는 것으로 완전 공개 데이터 요건을 충족했다고 주장하지 않는다.
+All public research data is treated as a public good of the network. Research inputs and results whose owners do not consent to publication are not made into tasks of this network. If redistribution rights to a dataset do not exist, a publicly licensed substitute dataset is selected. Merely leaving a link does not satisfy the requirement of fully public data.
 
-| 데이터 | 공개 내용 | 필수 메타데이터 |
+| Data | Public content | Required metadata |
 |---|---|---|
-| 캠페인 | 목표, 기준, 우선순위, 위험분류, 제안·승인 기록 | 버전, 서명자, 정책 해시 |
-| 입력 | 원본 공개 데이터 및 전처리된 데이터 | 출처, 라이선스, 해시, 변환 코드 |
-| 실험 | 스크립트, 실행 환경, 설정, 시드, 프롬프트 | 모델 ID/버전, 툴 버전, 환경 해시 |
-| 결과 | 원시 측정값, 공개 가능한 로그, 성공·실패 및 중단 상태 | 시간, 작업 ID, 실행자 공개키 |
-| 검증 | 독립 실행 결과, 비교 수치, 반론·철회 | 검증 정책, 증거 해시, 서명 |
-| 거버넌스 | 변경 제안, 리뷰, 결정, 이해상충 공개 | 정책 버전, 근거 |
-| 운영 통계 | 집계 비용·연산·가용성 | 측정 방법 및 누락률 |
+| Campaign | Goals, criteria, priorities, risk classification, proposal and approval records | Version, signer, policy hash |
+| Inputs | Original public data and preprocessed data | Source, license, hash, transformation code |
+| Experiments | Scripts, execution environment, configuration, seeds, prompts | Model ID/version, tool versions, environment hash |
+| Results | Raw measurements, publishable logs, success/failure and abort status | Time, task ID, executor public key |
+| Verification | Independent execution results, comparison figures, rebuttals and retractions | Verification policy, evidence hash, signature |
+| Governance | Change proposals, reviews, decisions, disclosure of conflicts of interest | Policy version, rationale |
+| Operational statistics | Aggregated cost, computation, availability | Measurement method and missing-data rate |
 
-공개 대상이 아닌 정보는 비밀 연구 데이터로 보관하는 대신 애초에 수집하지 않는다. API 키·토큰·개인정보·로컬 파일 경로의 사용자 식별 정보·민감 회사 자료·제3자 비공개 정보·제공자 내부 추론 등은 제외한다. 공개 네트워크의 IP 주소 노출 가능성을 안내하며 익명성을 보장하지 않는다. 원본 로그는 구조화된 공개 전용 실행 로그로 생성하고 로컬 원본 비밀을 네트워크에 보내지 않는다. 게시 전 비밀 탐지/스키마/크기/라이선스 검사를 거치며, 검출 시 격리하고 사용자에게 검토를 요청한다. 위험한 자료를 생성할 수 있는 과제 자체를 허용 목록에서 배제한다.
+Information not intended for publication is not kept as secret research data; it is not collected in the first place. Excluded are API keys, tokens, personal information, user-identifying local file paths, sensitive company material, third-party confidential information, and provider-internal inference. The network notes that public IP addresses may be exposed and does not guarantee anonymity. Raw logs are generated as structured, public-only execution logs, and local raw secrets are never sent to the network. Before publication, secret detection, schema, size, and license checks are applied; on detection, the item is quarantined and the user is asked to review it. Tasks that could produce hazardous material are excluded from the allowlist itself.
 
-### 5.2 이벤트와 내용 기반 주소
+### 5.2 Events and Content-Based Addressing
 
-- 이벤트: 작은 서명된 메타데이터. 이벤트 ID는 서명 필드를 제외한 정규화된 payload의 SHA-256. 서명은 도메인 구분자와 ID에 적용한다.
-- 아티팩트: 파일 바이트의 SHA-256. manifest에는 파일 해시, 크기, MIME, 출처·라이선스, 선택적 청크 목록을 포함한다. 해시 검증 후에만 로컬 CAS에 등록한다.
-- GossipSub는 관심 캠페인의 이벤트 ID/짧은 헤더 전파에 사용한다. DHT는 피어·콘텐츠 제공자 탐색에 사용한다. DHT나 GossipSub를 영구 저장소로 취급하지 않는다.
-- 별도 sync 프로토콜이 이벤트 ID 목록을 페이지 단위 교환하고 누락된 이벤트와 아티팩트를 요청한다. 주기적으로 anti-entropy 동기화를 실행한다. 이벤트는 멱등적으로 처리한다.
-- 후속 단계에서 IPFS CID/CAR 내보내기·가져오기, 자원봉사 IPFS pinning, BitTorrent 아카이브를 지원한다. 특정 유료 pinning 서비스와 토큰 네트워크에 의존하지 않는다.
+- Event: small signed metadata. The event ID is the SHA-256 of the canonicalized payload excluding signature fields. The signature is applied to a domain separator and the ID.
+- Artifact: SHA-256 of the file bytes. The manifest includes the file hash, size, MIME type, source and license, and an optional chunk list. Artifacts are registered in the local CAS only after hash verification.
+- GossipSub is used to propagate event IDs and short headers for campaigns of interest. DHT is used to find peers and content providers. Neither DHT nor GossipSub is treated as permanent storage.
+- A separate sync protocol exchanges event ID lists page by page and requests missing events and artifacts. Anti-entropy synchronization runs periodically. Events are processed idempotently.
+- In later stages, support IPFS CID/CAR export and import, volunteer IPFS pinning, and BitTorrent archives. No dependence on a specific paid pinning service or token network.
 
 ```json
 {
@@ -150,38 +152,38 @@ AutoNAT으로 도달 가능성 판단 → 직접 QUIC/TCP 연결 우선 → 중�
 }
 ```
 
-시간은 신뢰할 수 없는 메타데이터로 취급한다. 이벤트 의존관계는 parent 해시로 검사한다. 순환 참조를 거절한다. 정책과 실행 계약의 정확한 버전을 이벤트에서 참조한다.
+Timestamps are treated as untrusted metadata. Event dependencies are checked by parent hash, and circular references are rejected. Events reference the exact versions of the policy and execution contract.
 
-### 5.3 복제와 공개 접근
+### 5.3 Replication and Public Access
 
-모든 검증된 결과에 대해 독립 아카이브 노드 3개 이상을 목표로 한다. 노드가 보관 계약/기한을 서명하고 주기적으로 무작위 청크 다운로드·해시 검증으로 실제 가용성을 점검한다. 서명만으로 저장을 입증했다고 보지 않는다. 목표 미달은 `replication_degraded`로 공개 표시하고 추가 보관 자원봉사를 요청한다. 사용자 저장 공간 한도를 초과하지 않으며 자동 유료 저장 서비스를 호출하지 않는다.
+The target is at least 3 independent archive nodes for every verified result. Nodes sign a storage contract with a deadline and periodically check actual availability by downloading random chunks and verifying their hashes. A signature alone is not regarded as proof of storage. A shortfall against the target is publicly marked `replication_degraded`, and additional volunteer storage is requested. User-set storage limits are not exceeded, and no automatic paid storage service is called.
 
-공개 자료는 로그인 없는 로컬 UI, CLI export, 참여자 운영 정적 미러를 통해 내려받을 수 있다. 브라우저에서 직접 조회하는 공개 미러가 없는 경우 무료 데몬을 실행하거나 타인이 제공한 아카이브를 열어야 한다. 따라서 브라우저 접근은 선택적 미러의 가용성에 의존한다. 데이터는 언제나 복제 가능하게 설계하지만 모든 노드가 삭제하거나 오프라인 상태가 되면 보존을 보장할 수 없다.
+Public materials can be downloaded through a login-free local UI, CLI export, or a static mirror run by participants. If there is no public mirror for direct browser access, one must run the free daemon or open an archive provided by someone else. Browser access therefore depends on the availability of optional mirrors. Data is always designed to be replicable, but preservation cannot be guaranteed if all nodes delete it or go offline.
 
-이미 전파된 개인정보나 오류의 전역 삭제를 보장할 수 없다. `artifact.retracted` 이벤트와 로컬 차단 정책을 적용하고 안전한 수정본을 제공한다. 비민감한 실패 결과와 비판은 보존한다.
+Global deletion of personal information or errors that have already propagated cannot be guaranteed. The `artifact.retracted` event and local block policies are applied, and a safe corrected version is provided. Non-sensitive failure results and critiques are preserved.
 
-## 6. 연구 실행 프로토콜
+## 6. Research Execution Protocol
 
-### 6.1 캠페인과 작업 DAG
+### 6.1 Campaigns and Task DAG
 
-캠페인은 불변 manifest로 발행한다. 목표, 데이터 해시, 허용 실행기, 평가 기준, 자원 상한, 검증 절차, 공개 라이선스와 위험 분류를 포함한다. 누구나 캠페인을 제안할 수 있지만 자동 실행은 로컬 정책에서 신뢰한 검토자가 승인한 안전한 캠페인으로 제한한다. 허용 규칙은 공개하고 사용자가 선택한다.
+Campaigns are published as immutable manifests. They include the goal, data hashes, permitted executors, evaluation criteria, resource caps, verification procedure, public license, and risk classification. Anyone can propose a campaign, but automatic execution is limited to safe campaigns approved by reviewers that the local policy trusts. Allowance rules are public and chosen by the user.
 
-작업은 선행 작업의 검증된 결과를 참조하는 DAG로 표현한다. 분산 스케줄링은 각 참여자가 능력·비용·정책에 맞는 작업을 자율 선택한다. 중앙 task queue를 두지 않는다.
+Tasks are expressed as a DAG that references the verified results of predecessor tasks. In distributed scheduling, each participant autonomously selects tasks that match its capabilities, costs, and policy. No central task queue is used.
 
 ```mermaid
 flowchart TD
-    A[공개 캠페인 제안] --> B[안전·라이선스·평가 검토]
-    B --> C[불변 캠페인 manifest]
-    C --> D[독립 작업 DAG]
-    D --> E[작업자 선택 및 claim 이벤트]
-    E --> F[격리된 실행]
-    F --> G[성공·실패 공개 제출]
-    G --> H[독립 재현]
-    H --> I[검증 결과·반론·정정]
-    I --> J[공개 복제 및 후속 과제]
+    A[Public campaign proposal] --> B[Safety, license, and evaluation review]
+    B --> C[Immutable campaign manifest]
+    C --> D[Independent task DAG]
+    D --> E[Worker selection and claim event]
+    E --> F[Isolated execution]
+    F --> G[Public submission of success or failure]
+    G --> H[Independent reproduction]
+    H --> I[Verification result, rebuttal, correction]
+    I --> J[Public replication and follow-up tasks]
 ```
 
-### 6.2 작업 계약 예시
+### 6.2 Task Contract Example
 
 ```yaml
 schema_version: 1
@@ -206,30 +208,30 @@ verification:
 publication: all_research_evidence_public
 ```
 
-예시 데이터와 값은 설명용이다. 실제 첫 과제의 라이선스 및 자원 제한은 별도 검증한다. 캠페인이 사용자의 자원 한도를 상향할 수 없다. 실효 한도는 로컬 제한과 과제 제한 중 더 엄격한 값이다.
+Example data and values are illustrative. The license and resource limits for the actual first task are verified separately. A campaign cannot raise the user's resource limits; the effective limit is the stricter of the local limit and the task limit.
 
-### 6.3 작업 상태·중복 처리
+### 6.3 Task State and Duplicate Handling
 
 `PROPOSED → POLICY_APPROVED → AVAILABLE → CLAIMED → SUBMITTED → REPRODUCED / DISPUTED / FAILED / RETRACTED`.
 
-이 상태는 각 노드가 이벤트 집합에서 계산한 뷰이며 전역 일관성이 즉시 보장되는 DB 상태가 아니다. CLAIM은 만료 시각이 있는 충돌 회피 힌트이지 독점 잠금이 아니다. 네트워크 분리나 동시 claim으로 중복 실행할 수 있다. 결과와 비용을 숨기지 않고 독립 재현 증거로 활용하거나 중복으로 표시한다. 비용 있는 API 과제는 로컬 idempotency ledger를 사용하고, 제공자 응답 불명 시 무조건 재호출하지 않는다. 노드 중단으로 정확한 비용을 확인하지 못한 경우 `unknown`으로 표시한다.
+This state is a view that each node computes from its set of events; it is not a DB state whose global consistency is guaranteed immediately. A CLAIM is a conflict-avoidance hint with an expiry time, not an exclusive lock. Duplicate execution can occur due to network partitions or concurrent claims. Results and costs are not hidden; they are used as independent reproduction evidence or marked as duplicates. Costly API tasks use a local idempotency ledger, and when a provider's response is unknown, the call is not blindly re-issued. If a node stops and the exact cost cannot be confirmed, the attempt is marked `unknown`.
 
-### 6.4 AI 연구 루프
+### 6.4 AI Research Loop
 
-문헌 조사 → 가설/계획 → 공개 테스트 → 실행 → 독립 검증 → 성과·실패 공개 → 새 작업 제안. 에이전트는 후속 과제를 제안할 수 있으나 실행 권한과 네트워크 권한을 스스로 확대할 수 없다. MVP는 무제한 재귀 실행과 자체 코드 배포, 자체 정책 변경을 허용하지 않는다. 연구 코드 개선은 diff와 테스트를 공개하고 사람이 검토한 릴리스로 반영한다. 모든 단계에 예산 및 반복 한도를 둔다.
+Literature survey → hypothesis and plan → public testing → execution → independent verification → public disclosure of successes and failures → proposal of new tasks. Agents may propose follow-up tasks but cannot expand their own execution or network permissions. The MVP does not permit unlimited recursive execution, self-deployment of code, or self-modification of policy. Improvements to research code are published as diffs and tests and are adopted through human-reviewed releases. Every stage has budget and iteration limits.
 
-## 7. 검증과 공격 대응
+## 7. Verification and Attack Response
 
-- 서명은 작성자의 키 소유 및 무결성을 검증할 뿐 실제 인간 수나 사실 여부를 보장하지 않는다. Sybil 노드가 여러 키를 생성할 수 있으므로 단순 다수결 금지.
-- 기계적 테스트, 고정 데이터·시드, 원시 로그, 재현 가능한 컨테이너 digest를 우선한다. 비결정적 LLM 결과는 사전 정의한 채점 정책과 분산 평가를 사용한다.
-- 최소 2개의 독립 재현은 MVP 목표이며 독립성은 키 개수만으로 증명하지 않는다. 다양한 실행 환경·검증자·모델 계열과 이해상충 공개를 요구하고, 독립성 미확인 상태를 표시한다.
-- 신뢰 수준을 `unverified`, `checks_passed`, `independently_reproduced`, `disputed`, `retracted`로 표시한다. 검증 증거 없이는 과학적 결론으로 홍보하지 않는다.
-- 오염된 캠페인, 위조 서명, hash mismatch, replay, oversized payload, 스팸, 악성 파일, 가짜 저장 증명, 네트워크 eclipse에 대한 테스트를 수행한다. 로컬 허용 정책, peer rate limit, 다중 독립 피어, 자원 상한으로 피해를 제한한다.
-- 공개 읽기와 자동 실행은 별개다. 임의의 노드는 읽고 제안할 수 있어도 타인의 컴퓨터 실행을 강제할 수 없다. 운영 프로토콜은 임의 셸 명령이나 임의 URL 접근을 작업 계약으로 허용하지 않는다.
+- A signature only verifies that the author controls the key and that the content is intact; it does not guarantee that a real human exists or that a claim is true. Because Sybil nodes can create multiple keys, simple majority voting is prohibited.
+- Prioritize mechanical tests, fixed data and seeds, raw logs, and reproducible container digests. For nondeterministic LLM results, use predefined scoring policies and distributed evaluation.
+- At least two independent reproductions is an MVP target, and independence is not proven by key count alone. Require diverse execution environments, verifiers, and model families, plus disclosure of conflicts of interest, and mark status where independence is unconfirmed.
+- Mark confidence levels as `unverified`, `checks_passed`, `independently_reproduced`, `disputed`, or `retracted`. Do not promote claims as scientific conclusions without verification evidence.
+- Test against poisoned campaigns, forged signatures, hash mismatches, replay, oversized payloads, spam, malicious files, fake storage proofs, and network eclipse attacks. Limit damage through local allow policies, per-peer rate limits, multiple independent peers, and resource caps.
+- Public reading and automatic execution are separate. Any node may read and propose, but cannot force someone else's computer to execute. The operating protocol does not allow arbitrary shell commands or arbitrary URL access as part of a task contract.
 
-## 8. AI 제공자 연결 및 비용 통제
+## 8. AI Provider Connection and Cost Control
 
-API 키는 개인 기기 OS keyring 또는 로컬 환경에 저장하고 이벤트/로그/모델 프롬프트/다른 피어에게 전달하지 않는다. 모델 호출은 로컬 워커에서 직접 공식 API 또는 로컬 모델로 수행한다. 네트워크는 제3자 API 프록시가 아니다. 비정상적으로 구독 할당량을 공유하거나 우회하지 않는다. 구독형 CLI 자동 작업은 제공자가 해당 용도를 허용하는지 확인한 뒤 별도 어댑터를 개발한다. 기본 어댑터는 API와 로컬 모델이다.
+API keys are stored in the personal device's OS keyring or local environment and are never passed to events, logs, model prompts, or other peers. Model calls are made directly from the local worker to official APIs or local models. The network is not a third-party API proxy. Subscription quotas are not abnormally shared or circumvented. Automated subscription-CLI tasks will be developed as separate adapters only after confirming that the provider permits that use. The default adapters are APIs and local models.
 
 ```yaml
 roles: [reader, worker]
@@ -247,21 +249,21 @@ relay:
   max_bandwidth_kbps: 512
 ```
 
-모든 수치는 opt-in 예시이다. 사전 예산 예약, 최대 출력 토큰 제한, 비용 추정, 로컬 소비 기록, 제공자 측 예산 제한(지원되는 경우), 중단 기능을 적용한다. 과금 지연과 제공자 가격 변경으로 비용 오차가 생길 수 있으므로 API 키를 직접 관리하고 여유 상한을 둔다. 실제 기본 자동 호출 예산은 0으로 설정한다.
+All values are opt-in examples. Apply pre-budget reservation, maximum output token limits, cost estimation, local consumption records, provider-side budget limits (where supported), and a stop function. Billing delays and provider price changes can cause cost errors, so API keys are managed directly and a safety margin cap is set. The actual default automatic-call budget is set to 0.
 
-## 9. 보안·개인정보·공급망
+## 9. Security, Privacy, and Supply Chain
 
-1. 노드 개인키는 로컬 권한 제한 저장소에 보관하고 백업·교체·폐기 절차를 제공한다. 키가 탈취되면 철회 기록을 여러 미러로 전파한다.
-2. 캠페인 manifest는 코드가 아니다. 승인된 실행기만 선택할 수 있고 실행 이미지는 digest로 고정한다. 기본 비특권 실행, host mount·Docker socket 접근 금지, 제한된 네트워크, CPU/RAM/GPU/디스크 시간 상한, 작업별 임시 작업공간을 적용한다. 격리가 취약할 수 있는 환경에서는 실행하지 않는다.
-3. 악성 입력·프롬프트 인젝션은 불신 데이터로 취급한다. 연구 문서의 지시로 권한 확대, 로컬 파일 읽기, 외부 전송을 허용하지 않는다. 원격 실행기 자동 설치 금지.
-4. TLS/Noise 전송 암호화는 공개 연구 자료의 접근 제한을 의미하지 않는다. 데이터 무결성과 개인 연결 보호에 사용한다.
-5. 릴리스는 소스, SBOM, 해시, 서명 및 재현 빌드 방법을 제공한다. 자동 업데이트는 opt-in이며 서명·버전 검증 및 롤백 지원.
-6. 공개 네트워크에는 개인정보·회사 자료를 사용하지 않는다. 의료·바이오·나노 연구는 안전한 공개 문헌 및 비민감 분석에 한정한다. 위험 작업, 임의 대상 보안 테스트, 위해를 유발하는 실험은 허용하지 않는다.
-7. 자동 실행은 초기에 단순 추론과 제한된 벤치마크만 지원한다. 임의 연구 코드는 별도 격리 설계·리뷰 후 확장한다.
+1. Node private keys are kept in restricted-permission local storage, and backup, rotation, and revocation procedures are provided. If a key is compromised, the revocation record is propagated to multiple mirrors.
+2. A campaign manifest is not code. Only approved executors can be selected, and execution images are pinned by digest. Apply default unprivileged execution, no host mounts or Docker socket access, restricted networking, CPU/RAM/GPU/disk time limits, and per-task temporary workspaces. Do not execute in environments where isolation may be weak.
+3. Malicious input and prompt injection are treated as untrusted data. Instructions found in research documents do not grant privilege escalation, local file reads, or external transmission. Automatic installation of remote executors is prohibited.
+4. TLS/Noise transport encryption does not imply access restriction for public research materials. It is used for data integrity and protection of private connections.
+5. Releases provide source, SBOM, hashes, signatures, and reproducible build methods. Automatic updates are opt-in and support signature and version verification and rollback.
+6. Personal information and company materials are not used on the public network. Medical, biological, and nanotechnology research is limited to safe public literature and non-sensitive analysis. Hazardous tasks, security testing of arbitrary targets, and experiments that cause harm are not permitted.
+7. Automatic execution initially supports only simple inference and limited benchmarks. Arbitrary research code will be expanded only after a separate isolation design and review.
 
-## 10. 로컬 제품과 공개 미러
+## 10. Local Product and Public Mirror
 
-### CLI (제안 명세; 아직 미구현)
+### CLI (proposed specification; not yet implemented)
 
 ```bash
 abundance init
@@ -278,70 +280,72 @@ abundance export <campaign-id> --format zip
 abundance status
 ```
 
-기본 UI는 로컬 데몬이 제공한다. 진행 중 연구, 실패/성공 통계, 검증 수준, 저장 복제 상태, 예산 사용량, 연결 노드 수를 보여준다. 공개 미러는 동일한 공개 아카이브를 정적 JSON/HTML로 표시하며 공식 사이트의 사라짐에 영향을 받지 않는다. 참여자 수치는 키 또는 연결 노드 개수로 정의하고 실제 사람 수라고 과장하지 않는다. 기여 순위·포인트·코인은 만들지 않는다.
+Prototype status: see docs/STATUS.md for what is implemented.
 
-### 로컬 API (127.0.0.1 전용, 제안)
+The default UI is provided by the local daemon. It shows ongoing research, success and failure statistics, verification levels, storage replication status, budget usage, and the number of connected nodes. The public mirror displays the same public archive as static JSON/HTML and is not affected by the disappearance of the official site. Participant counts are defined as the number of keys or connected nodes and are not to be exaggerated as actual head counts. No contribution rankings, points, or coins are created.
 
-| 메서드 | 경로 | 기능 |
+### Local API (127.0.0.1 only, proposed)
+
+| Method | Path | Function |
 |---|---|---|
-| GET | /v1/status | 피어·스토리지·기여 상태 |
-| GET | /v1/campaigns | 공개 캠페인 목록 |
-| GET | /v1/campaigns/{id}/events | 공개 이벤트 페이지 조회 |
-| GET | /v1/artifacts/{hash} | 해시 검증된 공개 파일 읽기 |
-| POST | /v1/consent | 로컬 기여 한도 변경 |
-| POST | /v1/contribution/start | 로컬 opt-in 실행 |
-| POST | /v1/contribution/stop | 즉시 중단 요청 |
-| POST | /v1/peers | 피어 수동 등록 |
-| POST | /v1/export | 공개 연구 번들 내보내기 |
+| GET | /v1/status | Peer, storage, and contribution status |
+| GET | /v1/campaigns | Public campaign list |
+| GET | /v1/campaigns/{id}/events | Public event page lookup |
+| GET | /v1/artifacts/{hash} | Read a hash-verified public file |
+| POST | /v1/consent | Change local contribution limits |
+| POST | /v1/contribution/start | Local opt-in execution |
+| POST | /v1/contribution/stop | Immediate stop request |
+| POST | /v1/peers | Manual peer registration |
+| POST | /v1/export | Export a public research bundle |
 
-상태 변경 API는 로컬 인증 토큰, Origin/CSRF 검사를 사용하며 원격 노드에서 직접 호출할 수 없다. 공개 미러에는 읽기 전용 정적 데이터만 배포한다.
+State-changing APIs use a local authentication token and Origin/CSRF checks, and cannot be called directly from remote nodes. The public mirror deploys read-only static data only.
 
-### SQLite 스키마 초안
+### SQLite Schema Draft
 
 - `events(event_id PK, kind, author_key, campaign_id, task_id, canonical_payload, signature, received_at)`
 - `event_parents(event_id, parent_id, PRIMARY KEY(event_id,parent_id))`
 - `artifacts(hash PK, size_bytes, mime, license, path, verified_at)`
 - `providers(artifact_hash, peer_id, last_seen, retention_until)`
-- `attempts(attempt_id PK, task_id, worker_key, status, result_hash)` — 이벤트 파생 인덱스
-- `local_budget(day, provider, reserved_amount, settled_amount, uncertainty)` — 개인 로컬 전용
-- `outbox(event_id PK, next_retry, attempts)` — 로컬 전용
+- `attempts(attempt_id PK, task_id, worker_key, status, result_hash)` — event-derived index
+- `local_budget(day, provider, reserved_amount, settled_amount, uncertainty)` — personal, local only
+- `outbox(event_id PK, next_retry, attempts)` — local only
 
-로컬 사용자 설정, 개인 비용 상한, 상세 네트워크 로그는 연구 데이터가 아니며 공개 동기화하지 않는다. 공개 연구에 필요한 집계 비용은 참여자 동의 후 공개 이벤트에 포함한다.
+Local user settings, personal cost limits, and detailed network logs are not research data and are not synced publicly. Aggregated costs needed for public research are included in public events after participant consent.
 
-## 11. 첫 캠페인 및 참여자 모집
+## 11. First Campaign and Participant Recruitment
 
-### 11.1 최초 캠페인: 공개 소형 AI 벤치마크 재현
+### 11.1 First Campaign: Reproduction of a Small Public AI Benchmark
 
-하나의 재배포 가능한 소형 공개 평가셋과 모델을 선택하고 여러 하드웨어에서 동일한 품질의 추론 비용·지연·처리량을 비교한다. 고정된 데이터·시드·실행기·환경을 사용한다. API가 없어도 CPU 또는 로컬 모델로 참여할 수 있는 작은 과제를 준비한다. 결과뿐 아니라 시간 초과, 메모리 부족, 오류 및 부정적 결과까지 공개한다. 측정 방법의 일관성을 검토하고 독립 재현을 수행한다. 이는 성과를 보장하는 연구 결과가 아니라 첫 시스템 검증 과제다.
+Select one redistributable small public evaluation set and model, and compare the inference cost, latency, and throughput of the same quality across several hardware configurations. Use fixed data, seeds, executor, and environment. Prepare small tasks that can be joined on CPU or with local models, even without an API. Publish not only results but also timeouts, out-of-memory errors, failures, and negative results. Review the consistency of the measurement method and perform independent reproduction. This is not a research result guaranteeing performance; it is a first system validation task.
 
-이후 ASI.md에 정의된 집단 추론 및 일반화 평가로 확장한다. 특정 응용 산업을 병렬 제품으로 개발하지 않는다. 공익성·재현성·접근성·실행 가능성은 과제 적격성과 연구 해석에 적용한다. 위험·라이선스 게이트는 점수와 별개로 적용한다.
+Later, expand to the collective inference and generalization evaluation defined in ASI.md. Do not develop specific application industries as parallel products. Public benefit, reproducibility, accessibility, and feasibility apply to task eligibility and research interpretation. Risk and license gates apply separately from scores.
 
-### 11.2 모집
+### 11.2 Recruitment
 
-README와 2분 데모, 네트워크 참여 안내, 첫 공개 과제와 실험 결과를 준비한다. 한국어·영어 버전으로 AI 개발자, 로컬 LLM, 오픈소스 로봇, 자원봉사 컴퓨팅 및 탈노동 연구 커뮤니티에 공개한다. 무차별 홍보나 사용자 계정/키 수집을 하지 않는다. 초기 자원봉사 중계·아카이브 노드를 먼저 확보한다. 읽기 전용 사용부터 참여할 수 있게 하며 설치·자원비용·위험을 사전에 공개한다.
+Prepare the README, a 2-minute demo, a network participation guide, and the first public task and experiment results. Publish them in Korean and English to AI developers, local LLM, open-source robotics, volunteer computing, and post-labor research communities. No indiscriminate promotion and no collection of user accounts or keys. Secure initial volunteer relay and archive nodes first. Allow participation starting from read-only use, and disclose installation, resource costs, and risks in advance.
 
-## 12. 거버넌스와 지속가능성
+## 12. Governance and Sustainability
 
-프로토콜 변경, 연구 선정, 코드 리뷰와 릴리스 이력을 공개한다. 초기 유지보수자 권한은 공식 릴리스와 추천 캠페인 서명에 한정하고 네트워크 전체에 강제하지 않는다. 기본 신뢰 정책을 버전 관리하며 노드가 직접 선택한다. 운영자 개인키가 없어도 과거 자료를 검증하고 독립 캠페인을 생성할 수 있어야 한다. 이후 복수 유지보수자 서명과 RFC 프로세스를 도입한다. 단일 키나 도메인에 프로토콜을 묶지 않는다.
+Protocol changes, research selection, code review, and release history are published. Initial maintainer authority is limited to official releases and signing of recommended campaigns, and is not enforced across the network. The default trust policy is versioned, and nodes choose it directly. It must be possible to verify past materials and create independent campaigns without the operator's private key. Later, multi-maintainer signatures and an RFC process will be introduced. The protocol is not bound to a single key or domain.
 
-코드 Apache-2.0, 문서 CC BY 4.0, 자체 공개 데이터 CC0 또는 CC BY 4.0을 제안한다. 외부 모델·데이터 원래 라이선스 유지. 라이선스 및 출처가 누락된 연구는 공식 공개 캠페인에서 채택하지 않는다. 포크·독립 미러를 허용한다. 토큰, 유료 접근, 개인의 필수 결제 및 수익 공유 약속은 없다.
+Code under Apache-2.0, documentation under CC BY 4.0, and the project's own public data under CC0 or CC BY 4.0 are proposed. External models and data retain their original licenses. Research lacking license or provenance information is not adopted in official public campaigns. Forks and independent mirrors are permitted. There are no tokens, paid access, mandatory personal payments, or revenue-sharing commitments.
 
-## 13. 비용과 가용성
+## 13. Costs and Availability
 
-| 항목 | 창립자 필수 비용 | 제공 방식 |
+| Item | Founder mandatory cost | Delivery method |
 |---|---|---|
-| 중앙 VPS·DB·작업 큐 | 0원 | 제거, 피어 로컬 DB/스케줄링 |
-| 도메인·웹 호스팅 | 0원 | 무료 정적 배포 선택, 필수 아님 |
-| AI API | 0원 | 자발적 개인 예산 또는 로컬 모델 |
-| GPU/CPU | 0원 | 자원봉사 노드 |
-| 중계·초기 접속 | 0원 | 자발적 공개 노드 |
-| 아카이브·백업 | 0원 | 자발적 디스크 복제·미러 |
+| Central VPS, DB, task queue | 0 KRW | Removed; peer-local DB and scheduling |
+| Domain and web hosting | 0 KRW | Free static hosting optional, not required |
+| AI API | 0 KRW | Voluntary personal budgets or local models |
+| GPU/CPU | 0 KRW | Volunteer nodes |
+| Relay and initial access | 0 KRW | Voluntary public nodes |
+| Archive and backup | 0 KRW | Voluntary disk replication and mirrors |
 
-이는 설계 목표이며 자원봉사자의 확보를 검증한 결과는 아니다. 참여 노드가 부족하면 가용성이 떨어지고 연구 속도를 줄여야 한다. 유료 서비스를 자동 구매하지 않는다. 무료 외부 서비스의 약관·쿼터 변경은 릴리스 배포에 영향을 줄 수 있으므로 오프라인 패키지와 복제본을 제공한다.
+This is a design goal and not a result verifying that volunteers have been secured. If participating nodes are insufficient, availability drops and research speed must be reduced. Paid services are not purchased automatically. Changes to terms of service or quotas of free external services may affect release distribution, so offline packages and replicas are provided.
 
-대형 아티팩트가 모든 참여자에게 자동 복제되는 구조는 지양한다. 예를 들어 연구 자료 100GB를 독립 노드 3곳에 복제하면 최소 300GB의 총 보관 공간이 필요하다(메타데이터 및 중복 제외). 모든 노드는 관심 주제와 저장 한도에 따라 선택적으로 보관하며 다른 노드의 제공자가 없으면 다운로드가 실패할 수 있음을 표시한다.
+Structures in which large artifacts are automatically replicated to all participants are avoided. For example, replicating 100 GB of research data to 3 independent nodes requires at least 300 GB of total storage (excluding metadata and duplication). Each node stores selectively according to its topics of interest and storage limit, and it is indicated that downloads may fail if no other node provides the item.
 
-## 14. 저장소 구조
+## 14. Repository Structure
 
 ```text
 project-abundance/
@@ -366,51 +370,51 @@ project-abundance/
   docs/              # operations, safety, contribution, translations
 ```
 
-## 15. 로드맵 및 출시 게이트
+## 15. Roadmap and Release Gates
 
-달력상 일정은 보장하지 않는다. 7일 목표는 최소 로컬 프로토타입이며, 인터넷상 안전한 공개 출시를 뜻하지 않는다.
+No calendar schedule is guaranteed. The 7-day goal is a minimal local prototype; it does not mean a safe public release on the internet.
 
-| 단계 | 산출물 | 통과 기준 |
+| Stage | Deliverables | Pass criteria |
 |---|---|---|
-| P0 로컬 | 서명 이벤트, 3피어 연결, CAS, 고정 작업 | 로컬 중앙 DB 없이 결과 동기화 및 검증 |
-| P1 분산 | DHT·중계·재연결·복제·export | 서로 다른 네트워크의 노드 연결과 창립자 오프라인 테스트 |
-| P2 실행 | 안전한 로컬 모델/API 어댑터, 비용 통제 | 0원 기본값, 중단, 비용·시간 상한 테스트 |
-| P3 공개 베타 | 서명 릴리스, 문서, 첫 공개 과제, 독립 미러 | 최소 3개 독립 운영 피어 및 복제 확보, 공개 자료 조회 |
-| P4 확장 | 다국어, Windows/macOS, IPFS/CAR, 복수 캠페인 | 사용성·가용성 측정 및 보안 리뷰 |
+| P0 Local | Signed events, 3-peer connection, CAS, fixed task | Result synchronization and verification without a central local DB |
+| P1 Distributed | DHT, relay, reconnection, replication, export | Node connectivity across different networks; founder-offline test |
+| P2 Execution | Safe local model/API adapters, cost control | 0-cost default; stop, cost and time cap tests |
+| P3 Public beta | Signed releases, documents, first public task, independent mirror | At least 3 independently operated peers and replicas secured; public data viewable |
+| P4 Expansion | Multilingual, Windows/macOS, IPFS/CAR, multiple campaigns | Usability and availability measurements; security review |
 
-### 필수 인수 테스트
+### Required Acceptance Tests
 
-- A01: 초기 제작자 노드를 종료해도 다른 피어가 기존 과제 실행 및 새 캠페인 생성 가능.
-- A02: GitHub·공식 웹사이트·외부 DB를 차단한 상태에서 알려진 피어를 통해 동기화 가능.
-- A03: CGNAT/이중 NAT 시뮬레이션에서 중계 연결 성공과 중계 종료 후 재탐색 확인.
-- A04: 파티션 및 동시 claim 이후 두 결과가 소실되지 않고 수렴.
-- A05: 서명 변조, 아티팩트 변조, 대형 악성 메시지, replay 거절.
-- A06: 공개 원본 데이터, 프롬프트, 코드, 성공·실패, 검증 결과가 export에 포함되고 제3자가 재검증 가능.
-- A07: 시드 노드/아카이브 한 곳 소실 후 다른 복제본에서 복구. 모든 저장 노드 소실 시 가용성 부족 표시.
-- A08: API 키·개인 식별 정보 샘플의 게시 차단 및 원본 비밀의 미전파 확인.
-- A09: 기본 실행은 비용 0, API 타임아웃 시 재과금 방지, 예산 소진·중지 동작 검증.
-- A10: 원격 임의 셸 명령, 파일 접근, 승인되지 않은 실행기 및 정책 수정 거절.
-- A11: 읽기 전용 참여자는 계정/자원 기여 없이 공개 자료 다운로드.
-- A12: 새 환경에서 소스 복제, 독립 빌드·네트워크 생성 가능. 특정 창립자 키 없이 동작.
+- A01: Other peers can execute existing tasks and create new campaigns after the initial creator node is shut down.
+- A02: Synchronization is possible via known peers with GitHub, the official website, and external DBs blocked.
+- A03: In a CGNAT/double-NAT simulation, relay connection succeeds, and rediscovery succeeds after the relay terminates.
+- A04: After a partition and concurrent claims, both results are not lost and converge.
+- A05: Rejection of signature tampering, artifact tampering, large malicious messages, and replay.
+- A06: Public raw data, prompts, code, successes and failures, and verification results are included in the export, and third parties can re-verify them.
+- A07: Recovery from another replica after loss of one seed node or archive. When all storage nodes are lost, insufficient availability is displayed.
+- A08: Publication of API keys and personal identification samples is blocked, and raw secrets are confirmed not to propagate.
+- A09: Default execution costs 0; no re-billing on API timeout; budget exhaustion and stop behavior verified.
+- A10: Rejection of remote arbitrary shell commands, file access, unapproved executors, and policy modifications.
+- A11: Read-only participants can download public materials without an account or resource contribution.
+- A12: Source can be cloned and built independently and a network created in a new environment, operating without any specific founder key.
 
-## 16. 운영 지표
+## 16. Operational Metrics
 
-검증된 연구 결과 수, 재현 성공률, 결과 공개까지 소요 시간, 실패 보고율, 재사용 가능한 공개 데이터 비율, 동일 품질의 비용·전력 절감량, 독립 아카이브 가용성, 고유 제공 노드 수, 중앙 의존 서비스 수, 창립자 필수 월 비용을 공개한다. 수치는 측정 방법과 함께 표시한다. 인류 노동 해방까지 남은 기간 또는 특이점 단축량을 실측 지표처럼 발표하지 않는다.
+Publish the number of verified research results, reproduction success rate, time from execution to public disclosure of results, failure report rate, proportion of reusable public data, cost and power savings at equal quality, independent archive availability, number of unique contributing nodes, number of centrally dependent services, and the founder's mandatory monthly cost. Figures are displayed together with their measurement method. Do not announce the remaining time until human labor liberation or the amount of singularity acceleration as if they were measured metrics.
 
-## 17. 개발 에이전트에 전달할 구현 지시
+## 17. Implementation Instructions for the Development Agent
 
-1. README의 목적과 R01~R08을 불변 요구사항으로 읽고 v0.1의 중앙형 설계를 폐기하라. Vercel, Supabase, FastAPI 중앙 서버를 다시 필수로 도입하지 마라.
-2. 먼저 프로토콜 스키마, canonicalization, 이벤트 검증, CAS, 로컬 3피어 동기화의 테스트를 작성하라. 최소 기능을 구현하고 통과 여부를 기록하라.
-3. 이후 DHT, 부트스트랩 교체, 중계, 파티션 복구, 공개 export를 개발하라. 외부 네트워크 연결과 과금 요청은 사용자 승인 없이 실행하지 마라.
-4. 중앙형 스케줄러·블록체인·전역 락·구독 공유를 만들지 마라. 제안되지 않은 인프라를 도입하려면 ADR로 설명하고 승인받아라.
-5. 연구 데이터 공개를 기본으로 하고 개인정보·비밀·비공개 라이선스 자료가 수집되지 않도록 사전 검증하라. 성공 결과만 선별하지 마라.
-6. 연구 작업은 허용된 고정 실행기부터 시작하라. 임의 코드를 피어에서 받아 실행하지 마라. 사용자가 동의하지 않은 비용 및 자원 소비는 금지한다.
-7. 모든 실험은 실제 실행 로그·테스트 결과·실패와 함께 보고하라. 구현하지 않은 기능 또는 검증하지 않은 성능을 완료로 표시하지 마라.
-8. P0 완료 이후 인수 테스트와 미충족 요구사항을 제시하라. 공개 출시 전 독립 노드 운영자 확보와 보안 리뷰를 별도 게이트로 유지하라.
+1. Read the purpose in the README and R01–R08 as immutable requirements, and discard the centralized design of v0.1. Do not reintroduce Vercel, Supabase, or a FastAPI central server as required components.
+2. First write tests for protocol schemas, canonicalization, event verification, CAS, and local 3-peer synchronization. Implement the minimum functionality and record whether it passes.
+3. Afterward, develop DHT, bootstrap replacement, relay, partition recovery, and public export. Do not execute external network connections or billable requests without user approval.
+4. Do not build centralized schedulers, blockchains, global locks, or subscription sharing. To introduce infrastructure that has not been proposed, explain it in an ADR and obtain approval.
+5. Make research data publication the default, and verify in advance that personal information, secrets, and non-public-licensed material are not collected. Do not select only successful results.
+6. Start research tasks from permitted fixed executors. Do not fetch arbitrary code from peers and execute it. Costs and resource consumption to which the user has not consented are prohibited.
+7. Report all experiments together with actual execution logs, test results, and failures. Do not mark unimplemented features or unverified performance as complete.
+8. After P0 completion, present the acceptance tests and unmet requirements. Maintain independent node operator recruitment and security review as separate gates before any public release.
 
-## 18. 기술 참고 문헌
+## 18. Technical References
 
-2026-12-04 공개 문서를 확인하여 참고한 자료. 아래 기술의 존재나 문서화된 기능을 확인했으며 본 프로젝트의 실제 연동 성능은 검증하지 않았다.
+Materials checked against public documentation as of 2026-12-04. For the technologies below, the existence or documented functionality was confirmed; actual integration performance in this project has not been verified.
 
 - libp2p DHT: https://libp2p.io/docs/dht/
 - libp2p GossipSub: https://libp2p.io/docs/pubsub/
@@ -424,110 +428,108 @@ project-abundance/
 - Nostr signed events: https://nips.nostr.com/1
 - JSON Canonicalization Scheme: https://www.rfc-editor.org/rfc/rfc8785
 
-## 19. 미해결 사항
+## 19. Open Issues
 
-초기 외부 도달 가능 피어 및 아카이브 자원봉사자는 아직 없다. 최초 캠페인의 공개 모델·데이터셋과 검증자 정책, 네트워크 프로토콜 식별자, 릴리스 서명 체계는 구현 시 확정한다. 프로젝트 명칭과 Go/Python 기술 선택, 공개 라이선스 조합은 제안이다. 소스 구현·보안 테스트·실제 비용 및 가용성 검증은 후속 개발 단계에서 수행한다.
+There are not yet any initial externally reachable peers or archive volunteers. The public model and dataset for the first campaign, the verifier policy, the network protocol identifiers, and the release signing scheme will be finalized at implementation time. The project name, the Go/Python technology choice, and the combination of public licenses are proposals. Source implementation, security testing, and verification of actual costs and availability will be performed in later development stages.
 
-## 20. v0.3 — 선행기술 재사용과 참여 마찰 최소화 (추가 ADR)
+## 20. v0.3 — Reuse of Prior Art and Minimizing Participation Friction (Additional ADRs)
 
-이 장은 v0.2 내용을 유지하면서 추가하는 우선순위 결정이다. 상충하는 MVP 순서에서는 아래의 작은 수직 구현 우선 방식을 적용한다. 출처와 재사용 조건은 [RESEARCH.md](RESEARCH.md)를 따른다.
+This section adds priority decisions while retaining the content of v0.2. Where the MVP orderings conflict, the small-vertical-implementation-first approach below applies. Sources and reuse conditions follow [RESEARCH.md](RESEARCH.md).
 
-### ADR-07: 문서 기반 참여 + 공통 노드 프로토콜
+### ADR-07: Document-Based Participation + Common Node Protocol
 
-solveathome 및 Left to Solve 방식에서 영감을 얻되 등록 서버를 요구하지 않는다. `JOIN.md`는 사람이 읽고 AI가 해석할 수 있는 공개 참여 계약이다. 원격 문서가 실행 권한이 될 수 없다. 로컬 CLI만 검증·권한·예산·네트워크 경계를 집행한다. 최초 참여는 다운로드/설치 승인, 읽기 전용 피어 연결, 공개 과제 확인, 단발 실행 승인, 제출의 순서로 구성한다. 기술적으로 지원되는 단일 URL의 자동 참여는 정식 서명 릴리스와 안전 검증 이후에만 제공한다. 사용자의 동의 없는 반복 실행은 금지한다.
+Inspired by the solveathome and Left to Solve approaches, but without requiring a registration server. `JOIN.md` is a public participation contract that humans can read and AI can interpret. A remote document cannot become an execution permission. Only the local CLI enforces verification, permissions, budget, and network boundaries. Initial participation consists of this sequence: download and installation approval, read-only peer connection, public task confirmation, one-time execution approval, and submission. Automatic participation from a single technically supported URL is provided only after a formal signed release and safety verification. Repeated execution without the user's consent is prohibited.
 
-### ADR-08: 실행 엔진과 연구 어댑터의 분리
+### ADR-08: Separation of Execution Engine and Research Adapters
 
-Go 데몬이 서명·피어 발견·이벤트 동기화·CAS·예산 승인·실행기 허용 목록을 책임진다. Python 워커는 제한된 입력과 출력의 연구 어댑터만 책임진다. 에이전트 런타임별 통합은 로컬 adapter 인터페이스에 한정한다. 작업 스키마에는 `executor_id`, `executor_digest`, `evaluation_digest`, `input_manifest`, `resources`, `publication_policy`, `verification_policy`를 필수로 둔다. 제3자 에이전트는 노드 비밀키나 원격 명령 실행 권한을 받지 않는다.
+The Go daemon is responsible for signing, peer discovery, event synchronization, CAS, budget approval, and the executor allowlist. Python workers are responsible only for research adapters with restricted inputs and outputs. Integration with each agent runtime is limited to the local adapter interface. The task schema requires `executor_id`, `executor_digest`, `evaluation_digest`, `input_manifest`, `resources`, `publication_policy`, and `verification_policy`. Third-party agents do not receive node secret keys or remote command execution permissions.
 
-### ADR-09: 분산형 연구 제안과 검증 계약
+### ADR-09: Distributed Research Proposals and Verification Contract
 
-연구 과제를 잘게 나누되 의존성이 없는 과제를 먼저 배포한다. 독립 작업은 서로의 모델 호출에 실시간 의존하지 않는다. `task_key = H(campaign_id, spec_hash, input_hash, evaluation_hash, seed, environment_class)`로 중복 식별한다. 검증된 결과가 이미 존재할 때 로컬 스케줄러는 재현 목적 또는 명시된 탐색 목적 없이 동일 작업을 새로 실행하지 않는다. 작업 목록은 이벤트에서 재구성되며 각 노드의 자율 스케줄러는 적합성·누락된 독립 검증·예산을 기준으로 선택한다. 보상 기반 순위는 만들지 않는다. 중복 claim은 원천 봉쇄할 수 없으므로 불필요한 중복률을 측정한다.
+Research tasks are split finely, and tasks with no dependencies are deployed first. Independent tasks do not depend in real time on each other's model calls. Duplicates are identified by `task_key = H(campaign_id, spec_hash, input_hash, evaluation_hash, seed, environment_class)`. When a verified result already exists, the local scheduler does not newly execute the same task unless the purpose is reproduction or an explicitly stated exploration. The task list is reconstructed from events, and each node's autonomous scheduler selects tasks based on suitability, missing independent verification, and budget. Reward-based ranking is not created. Because duplicate claims cannot be blocked at the source, the rate of unnecessary duplication is measured.
 
-검증자는 원래 작성자가 수정할 수 없는 버전 고정 평가기를 사용한다. 공개 평가 과적합을 줄이기 위해 별도 공개된 대체 데이터/시드로 독립 재현한다. 일시적 미공개 평가를 사용하여 공개 원칙을 위반하지 않는다. 수학 캠페인 도입 시 Lean 도구체인과 mathlib 버전을 고정하고 신뢰 공리, `sorry`/admit, 비허용 공리 추가 여부 및 명제 의미 일치 검토를 요구한다. 형식 검증 통과를 새로운 수학적 발견으로 자동 인정하지 않는다.
+Verifiers use version-pinned evaluators that the original author cannot modify. To reduce overfitting to public evaluation, independent reproduction uses separately published substitute data and seeds. Temporarily unpublished evaluation is not used in a way that violates the public principle. When a mathematics campaign is introduced, the Lean toolchain and mathlib version are pinned, and review is required for trust axioms, `sorry`/admit, whether non-permitted axioms were added, and whether the proposition's meaning matches. Passing formal verification is not automatically recognized as a new mathematical discovery.
 
-### ADR-10: 가용성·공개 데이터·제로 의무 비용을 동시에 검증
+### ADR-10: Simultaneous Verification of Availability, Public Data, and Zero Mandatory Cost
 
-작업 실행과 아카이브 가용성은 분리한다. 최소 독립 피어 3개를 목표로 하되 아카이브 보관을 모두 같은 운영자 또는 클라우드 계정에 의존시키지 않는다. 릴레이는 기본 비활성, 대역폭·세션·기간 제한, 공개 피어 IP 노출 안내, 악용 신고 및 중단 수단을 제공한다. 저장 노드의 복제 약속은 주기적 실제 다운로드로 검사하고, 결과에 마지막 성공 시간·복제 목표/실측·누락 아티팩트를 표시한다. 노드가 부족할 때 유료 자원으로 자동 전환하지 않는다. 공식 웹 미러가 중단되면 오프라인 export와 다른 미러로 접근 가능해야 한다. 새 노드가 처음 연결할 알려진 피어를 전혀 확보하지 못했다면 명확하게 접속 불가 상태를 보고한다.
+Task execution and archive availability are separated. The target is at least 3 independent peers, but archive storage must not all depend on the same operator or cloud account. Relays are disabled by default and provide bandwidth, session, and duration limits, a notice that public peer IPs are exposed, abuse reporting, and a stop mechanism. Storage nodes' replication promises are checked by periodic actual downloads, and results display the last successful check time, replication target and measured count, and missing artifacts. Automatic switching to paid resources when nodes are insufficient is not performed. If the official web mirror goes down, access must remain possible through offline export and other mirrors. If a new node has no known peers at all for its first connection, it reports a clearly unconnectable state.
 
-## 21. P0~P3 수직 구현 및 측정 게이트
+## 21. P0–P3 Vertical Implementation and Measurement Gates
 
-| 단계 | 구현 산출물 | 정량적 인수 조건 (목표, 실측 아님) |
+| Stage | Implementation deliverables | Quantitative acceptance conditions (targets, not measurements) |
 |---|---|---|
-| P0 증거 묶음 | JSON Schema, 샘플 공개 데이터, 고정 실행기, 로컬 검증기, export/import | 성공·실패 fixture 각각 1개 이상, 해시 변조 거절, 비용 기본 0, 깨끗한 환경 재현 |
-| P1 분산 수직 경로 | Go 3피어, 서명 이벤트, CAS, task list, claim, result | 파티션 재결합 후 모든 정상 이벤트 수렴, 창립자 프로세스 종료 상태에서 실행/제출/검증 가능 |
-| P2 실제 인터넷 | DHT, 릴레이, NAT, 복제/복구, 네트워크 격리 | 다른 관리자의 네트워크 3개 이상에서 시험, 릴레이 1곳 중단 후 대체, 공식 사이트 차단 후 작업 지속 |
-| P3 안전 베타 | 서명 릴리스, JOIN 흐름, 공개 미러, 첫 캠페인 | 승인하지 않은 비용/연구 명령 0건(테스트 범위), 공개 증거 완전성 100%(테스트 과제), 중대한 미해결 보안 이슈 없음 |
+| P0 Evidence bundle | JSON Schema, sample public data, fixed executor, local verifier, export/import | At least one each of successful and failing fixtures; hash tampering rejected; default cost 0; reproducible in a clean environment |
+| P1 Distributed vertical path | Go 3-peer setup, signed events, CAS, task list, claim, result | After partition rejoin, all valid events converge; execution, submission, and verification possible with the founder process terminated |
+| P2 Real internet | DHT, relay, NAT, replication/recovery, network isolation | Tested on 3+ networks run by different administrators; replacement after one relay goes down; tasks continue after the official site is blocked |
+| P3 Safe beta | Signed releases, JOIN flow, public mirror, first campaign | 0 unapproved cost or research commands (test scope); 100% public evidence completeness (test tasks); no major unresolved security issues |
 
-첫 캠페인은 GPU가 없어도 참여 가능한 소규모 공개 데이터 추론/정형 평가로 제한한다. 사용 가능한 CPU baseline과 공개 재배포 라이선스가 확인된 fixture를 먼저 제공한다. 이후 GPU 모델 효율 과제와 형식 검증으로 확대한다. 여러 연구 분야를 동시에 시작하지 않는다.
+The first campaign is limited to small public-data inference and structured evaluation that can be joined without a GPU. A usable CPU baseline and a fixture with a confirmed public redistribution license are provided first. Later, expand to GPU model-efficiency tasks and formal verification. Do not start multiple research fields simultaneously.
 
-### 비용·품질 대시보드 데이터 계약
+### Cost and Quality Dashboard Data Contract
 
-`accepted_unique_results`, `attempts_total`, `failed_attempts`, `duplicate_attempts`, `reproducibility_rate`, `median_reproduction_seconds`, `known_api_cost_usd`, `unknown_cost_attempts`, `measured_energy_wh`, `energy_measurement_coverage`, `available_artifacts`, `replica_availability`, `mandatory_founder_cost_usd`를 정의한다. 활성 참여자나 AI의 수는 정확한 독립 인간 수가 아님을 표시한다. 비용과 전력의 측정 누락은 0으로 채우지 않는다. 공개된 실패와 미검증 결과도 조회할 수 있게 한다. 최초 출시 시에는 synthetic fixture와 실제 운영 결과를 분리한다.
+Define `accepted_unique_results`, `attempts_total`, `failed_attempts`, `duplicate_attempts`, `reproducibility_rate`, `median_reproduction_seconds`, `known_api_cost_usd`, `unknown_cost_attempts`, `measured_energy_wh`, `energy_measurement_coverage`, `available_artifacts`, `replica_availability`, and `mandatory_founder_cost_usd`. Indicate that the number of active participants or AIs is not an exact count of independent humans. Missing cost and power measurements are not filled with 0. Published failures and unverified results must also be viewable. At initial launch, synthetic fixtures and actual operational results are kept separate.
 
-## 22. 저장소 언어 정책 및 공개 배포
+## 22. Repository Language Policy and Public Distribution
 
-- 루트 `README.md`는 영어가 기본이다. 한국어 전체 선언문은 `docs/ko/README.md`에 둔다. 두 문서는 서로 링크한다. 번역이 뒤처지면 해당 기준 커밋을 표시한다.
-- 개발 정의서와 선행기술 조사 문서는 현재 한국어를 기준으로 하고 추후 영문 기술 명세를 번역한다. `JOIN.md`의 에이전트 계약은 영어를 기준으로 한다.
-- README에서 동작하지 않는 설치 명령, 가짜 네트워크 주소, 허위 배지를 제공하지 않는다. 초기 공개 모집은 프로젝트 상태를 명시하며 서버 운영자와 검증 참여자도 별도로 모집한다.
-- GitHub 공개 저장소와 무료 정적 미러를 활용하되, 무료 CI는 소프트웨어 빌드·테스트 범위만 사용한다. 서비스 제공자 쿼터 회피나 계정 공유로 운영비를 전가하지 않는다.
-- 코드·문서·데이터 라이선스는 별도로 관리한다. 구현 시작 전 `LICENSE`, `NOTICE`, `LICENSES/` 및 데이터 provenance manifest를 작성하고 SPDX 메타데이터를 붙인다. 모든 외부 의존성의 정확한 커밋과 라이선스를 잠근다.
+- Root documents (`README.md`, `DEVELOPMENT.md`, `ASI.md`, `RESEARCH.md`, `JOIN.md`, `EVIDENCE.md`, and `docs/STATUS.md`) are in English and are canonical for implementation. Korean translations and originals are kept under `docs/ko/`, and each one links to its counterpart. When a translation lags behind its root document, the translation marks the base commit it corresponds to. The agent contract in `JOIN.md` is also English-canonical.
+- The README does not provide non-working install commands, fake network addresses, or false badges. The initial public recruitment states the project status explicitly, and server operators and verification participants are recruited separately.
+- The public GitHub repository and free static mirrors are used, but free CI covers only software build and test scope. Operating costs are not shifted by evading service-provider quotas or sharing accounts.
+- Code, document, and data licenses are managed separately. Before implementation begins, `LICENSE`, `NOTICE`, `LICENSES/`, and a data provenance manifest are written and SPDX metadata is attached. The exact commit and license of every external dependency are locked.
 
-## 23. 개발 에이전트 추가 지시
+## 23. Additional Instructions for the Development Agent
 
-RESEARCH.md의 후보를 무조건 clone하여 병합하지 않는다. 먼저 재사용 권리와 실제 구현 범위를 확인하고 승인된 ADR을 남긴다. 테스트 가능한 수직 경로가 완성되기 전 GUI, 거대한 분산 LLM, 토큰 경제, 유료 클라우드, 바이오 실험 등을 추가하지 않는다. 공개 연구의 가치를 호출량 대신 독립 재현된 유용한 결과로 측정한다. 프런티어 AI 구독을 임의로 자원봉사 추론 서버로 전용하지 않는다. 구현된 기능과 설계 목표를 구분하고 모든 실패와 남은 위험을 공개한다.
+Do not unconditionally clone and merge candidates from RESEARCH.md. First confirm reuse rights and actual implementation scope, and record an approved ADR. Do not add a GUI, large distributed LLMs, token economics, paid cloud, or biological experiments before a testable vertical path is complete. Measure the value of public research by independently reproduced, useful results rather than by call volume. Do not arbitrarily dedicate frontier AI subscriptions as volunteer inference servers. Distinguish implemented features from design goals, and disclose all failures and remaining risks.
 
-## 24. v0.4 — 인도주의적 가속과 근거 기반 운영
+## 24. v0.4 — Humanitarian Acceleration and Evidence-Based Operation
 
-- 응용 연구 캠페인은 해결할 인간의 필요, 현재 피해 규모의 출처·연도, 기술적 병목, 기대 효과와 불확실성, 검증·보급 경로를 공개한다. [EVIDENCE.md](EVIDENCE.md)의 근거 분류를 따른다.
-- 우선순위는 벤치마크 성능이나 투입 토큰이 아니라 검증된 공익, 실현 가능성, 연구 재사용성, 자원 비용, 접근성으로 평가한다. 서로 다른 복지 효과를 자의적으로 단일 점수로 합산하지 않는다.
-- 응용 연구 캠페인에는 `baseline`, `benefit_hypothesis`, `counterfactuals`, `validation_plan`, `access_path`, `risk_review`, `sources` 필드를 추가한다. 각 필드는 공개 연구 증거의 일부이며 비밀정보를 포함하지 않는다.
-- 지연 비용과 실행 위험을 모두 기록한다. 위험 과제는 공개 네트워크에 등록하지 않으며, 구체적 결함이 발견된 캠페인은 범위·근거·재개 기준을 기록하여 제한한다. 독립적인 안전한 과제는 지속한다.
-- 필수 공개 지표: 독립 검증까지 걸린 시간, 검증 성공률, 재사용 건수, 연구 비용 및 전력, 실제 도입 사례, 접근 비용의 변화, 사람이 절약한 시간(관측 또는 명시된 추정). 인명 구제는 검증된 인과 추정 없이 실적으로 계산하지 않는다.
-- 창립자 필수 비용 0원, 분산 운영, 참여의 자발성, 연구 데이터 전면 공개, 기여와 접근권 분리 요구는 그대로 유지한다. 모든 작업은 명시적 자원 허용 범위 안에서 실행한다.
-- 문서 검증: README 영문·한국어 간 핵심 가치 및 수치 일치, E-ID 원자료 연결, 관측/가설/가치 구분, 유효한 상대 경로, 기존 안전·권한·라이선스 제약 유지.
+- Applied research campaigns disclose the human need to be solved, the source and year of the current scale of harm, the technical bottleneck, expected effects and uncertainty, and the verification and dissemination path. The evidence classification in [EVIDENCE.md](EVIDENCE.md) is followed.
+- Priority is evaluated by verified public benefit, feasibility, research reusability, resource cost, and accessibility, not by benchmark performance or input tokens. Different welfare effects are not arbitrarily summed into a single score.
+- Applied research campaigns add the fields `baseline`, `benefit_hypothesis`, `counterfactuals`, `validation_plan`, `access_path`, `risk_review`, and `sources`. Each field is part of the public research evidence and does not contain confidential information.
+- Both delay costs and execution risks are recorded. Risky tasks are not registered on the public network. For campaigns where a concrete defect has been found, scope, basis, and resumption criteria are recorded to limit them. Independent, safe tasks continue.
+- Required public metrics: time until independent verification, verification success rate, reuse count, research cost and power, actual adoption cases, change in access cost, and human time saved (observed or stated as an estimate). Lives saved are not counted as an achievement without a verified causal estimate.
+- The requirements of zero founder mandatory cost, distributed operation, voluntary participation, full public disclosure of research data, and separation of contribution and access rights remain unchanged. All tasks execute within explicit resource allowances.
+- Document verification: consistency of core values and figures between the English and Korean READMEs, linkage of E-ID raw sources, distinction between observation, hypothesis, and value, valid relative paths, and maintenance of existing safety, permission, and license constraints.
 
+## 25. v0.5 — Shifting the Removal of Economic Dependence to a Technical Goal
 
-## 25. v0.5 — 경제적 종속 제거를 기술적 목표로 전환
+The socioeconomic critique in the declaration is linked to verifiable requirements rather than treated as promotional wording. For raw evidence, see [EVIDENCE.md](EVIDENCE.md) E1–E28. All campaigns are evaluated by verifiability and public benefit, not by agreement with the philosophy. In v0.6, general capability evaluation campaigns do not require a specific industry or a direct social effect.
 
-선언문의 사회경제적 비판을 단순 홍보 문구가 아니라 검증 가능한 요구사항으로 연결한다. 원자료는 [EVIDENCE.md](EVIDENCE.md) E1~E28을 참고한다. 모든 캠페인은 철학에 대한 동의가 아니라 검증 가능성과 공익성으로 평가한다. v0.6에서 범용 능력 평가 캠페인은 특정 산업이나 직접적인 사회적 효과를 요구하지 않는다.
+### 25.1 Requirements and Acceptance Criteria
 
-### 25.1 요구사항 및 인수 기준
-
-| ID | 목표 | 설계 계약 | 최소 인수 검증 |
+| ID | Goal | Design contract | Minimum acceptance test |
 |---|---|---|---|
-| LIB-01 | 기여와 접근권 분리 | 공개 증거 읽기·복제에 요금, 계정, 기여량을 요구하지 않는다. | 신규 비기여 노드가 공개 결과를 다운로드 및 검증한다. |
-| LIB-02 | 창립자 독립 | 필수 창립자 서버·클라우드·도메인·API 지출 없음. | 창립자 노드와 기본 웹 미러 종료 후 독립 피어 간 작업·조회·복제 진행. |
-| LIB-03 | 참여의 실질적 자유 | 연산·중계·저장 역할별 옵트인, 로컬 예산·기간·전력 제한, 중단. | 작업 중단 및 재시작 후 승인 없는 유료 호출 0건(테스트 범위). |
-| LIB-04 | 기술적 종속 감소 | 모델·제공자 어댑터 교체, 공개 프로토콜 및 독립 빌드. | 서로 다른 허용 모델 또는 CPU baseline으로 동일 공개 작업 수행. |
-| LIB-05 | 권력 집중 방지 | 공개 캠페인 기준과 이의제기, 독립 미러·포크, 단일 운영자의 영구적 권한 금지. | 서명 검증 및 별도 구현을 통한 공개 데이터 export/import; 정책 변경 이력 확인. |
-| LIB-06 | 화폐 없는 조정 실험 | 작업은 가격·토큰·경매 대신 자발적 수락, 요구 자원, 의존성, 유효 기한으로 조정. | 과부하·피어 부족 시 유료 자원 자동 구매 없이 대기·재조정. |
-| LIB-07 | 반증 가능성 | 성공·실패·반대 결론을 동일 증거 계약에 저장. | 창립 가설과 상반되는 합법적 공개 결과도 동일 스키마로 제출 가능. |
-| LIB-08 | 불필요한 지연 방지 | 독립적 안전 작업은 계속, 중단 이유·범위·재개 조건 기록. | 한 캠페인의 위험으로 인한 중단이 다른 적격 캠페인에 전파되지 않는지 시험. |
+| LIB-01 | Separation of contribution and access rights | Public evidence reading and replication require no fee, account, or contribution amount. | A new non-contributing node downloads and verifies public results. |
+| LIB-02 | Founder independence | No mandatory founder server, cloud, domain, or API expenditure. | After the founder node and the default web mirror are shut down, work, lookup, and replication continue among independent peers. |
+| LIB-03 | Substantive freedom to participate | Opt-in per role for computation, relay, and storage; local budget, duration, and power limits; stop. | After a task is stopped and restarted, 0 unapproved paid calls (test scope). |
+| LIB-04 | Reduced technical dependence | Swappable model and provider adapters, public protocol, and independent builds. | The same public task is performed with different allowed models or a CPU baseline. |
+| LIB-05 | Prevention of power concentration | Public campaign criteria and objection procedure; independent mirrors and forks; no permanent authority for a single operator. | Public data export and import through signature verification and a separate implementation; policy change history confirmed. |
+| LIB-06 | Monetary-free coordination experiment | Tasks are coordinated through voluntary acceptance, required resources, dependencies, and validity deadlines instead of prices, tokens, or auctions. | Under overload or insufficient peers, the system waits and rebalances without automatically buying paid resources. |
+| LIB-07 | Falsifiability | Successes, failures, and opposing conclusions are stored under the same evidence contract. | Legitimate public results contrary to the founding hypothesis can also be submitted under the same schema. |
+| LIB-08 | Prevention of unnecessary delay | Independent safe tasks continue; reasons, scope, and resumption conditions for stops are recorded. | Tested that a stop caused by the risk of one campaign does not propagate to other eligible campaigns. |
 
-### 25.2 장기 응용 후보 (v0.6: 필수 구현 범위 아님)
+### 25.2 Long-Term Application Candidates (v0.6: not required implementation scope)
 
-- `accessible-intelligence`: 동일한 유용한 과업을 수행하는 데 필요한 GPU 메모리, 전력, 추론 비용, 신뢰도 및 공급자 의존도를 측정한다. 절감된 비용이 실제 접근성으로 이어지는 경로까지 검증한다.
-- `open-automation`: 안전한 공개 시뮬레이션과 재현 가능한 로봇 평가로 물리적 노동을 줄이는 방법을 연구한다. 실제 작업장 배포와 생체·위험 실험은 적절한 별도 감독 없이는 허용하지 않는다.
-- `nonmonetary-coordination`: 소형 합성 수요·재고·공급 시뮬레이션에서 비화폐적 예약·공유·배분을 비교한다. 실물 단위와 시간·에너지·환경 비용은 가격이 없어도 기록한다. 최소 충족률, 대기시간, 부족 기간, 재고 낭비, 독립적 이의제기 가능성을 비교한다. 개인의 실제 소비·건강·소득 정보는 수집하지 않는다.
-- `open-evidence`: 연구 결론의 재현성, 지연 비용, 실패 원인과 보급 장벽을 공개한다. 사회과학 연구는 자료의 모집단·기간·인과 추론 한계 및 대안 설명을 필수 기록한다.
+- `accessible-intelligence`: Measures the GPU memory, power, inference cost, reliability, and provider dependence required to perform the same useful task. Verifies the path by which reduced costs lead to actual accessibility.
+- `open-automation`: Studies methods to reduce physical labor through safe public simulation and reproducible robot evaluation. Actual workplace deployment and biological or hazardous experiments are not permitted without appropriate separate supervision.
+- `nonmonetary-coordination`: Compares non-monetary reservation, sharing, and allocation in small synthetic demand, inventory, and supply simulations. Physical units and time, energy, and environmental costs are recorded even without prices. Compares minimum satisfaction rate, waiting time, shortage periods, inventory waste, and the feasibility of independent objection. Does not collect individuals' actual consumption, health, or income information.
+- `open-evidence`: Publicly discloses the reproducibility of research conclusions, delay costs, causes of failure, and barriers to dissemination. Social-science research must mandatorily record the population, period, limits of causal inference, and alternative explanations of the data.
 
-### 25.3 평가: 성공의 기준은 인간이 실제로 얻는 자유
+### 25.3 Evaluation: The Standard of Success Is the Freedom Humans Actually Obtain
 
-기술적 실측과 사회적 효과를 분리한다. 전자는 검증된 과업 성공률, 독립 재현 시간, 노드 간 가용성, 전력·비용이다. 후자는 실제 필수 서비스 접근률, 지불 능력과 무관한 이용 가능성, 노동에서 절약한 시간, 선택·거절·이탈의 가능성이다. 후자는 초기 프로토타입에서 대부분 미측정 상태이며, 추정치를 실적으로 표시하지 않는다. 한 사람의 자유나 행복을 단일 스코어로 환원하지 않는다.
+Technical measurements and social effects are separated. The former are verified task success rate, independent reproduction time, cross-node availability, and power and cost. The latter are the actual access rate to essential services, availability regardless of ability to pay, labor time saved, and the possibility of choice, refusal, and exit. The latter is mostly unmeasured in the early prototype, and estimates are not presented as achievements. One person's freedom or happiness is not reduced to a single score.
 
-응용 캠페인에서 필요한 경우 `beneficiary`, `dependency_mechanism`, `physical_constraints`, `access_barrier`, `public_access_plan`, `counter_evidence`, `adoption_lag`, `delay_and_action_risks` 필드를 기존 계약에 추가한다. 기존 연구 범위·사용자 동의·안전·공개 가능성·제공자 이용조건은 그대로 적용한다. RSI 달성 시점이나 탈화폐 도달 시점은 KPI로 단정하지 않는다.
+Where needed in application campaigns, the fields `beneficiary`, `dependency_mechanism`, `physical_constraints`, `access_barrier`, `public_access_plan`, `counter_evidence`, `adoption_lag`, and `delay_and_action_risks` are added to the existing contract. Existing research scope, user consent, safety, public availability, and provider terms of use continue to apply unchanged. The timing of RSI achievement or of reaching a post-monetary state is not asserted as a KPI.
 
-### 25.4 기존 개발 계획과의 관계
+### 25.4 Relation to the Existing Development Plan
 
-P0~P3 구현 순서를 유지한다. 철학 보강을 이유로 초기 분산 노드에 국가 규모의 배분 시스템, 토큰, 강제 정책, 비인가 AI 자기개선 루프, 위험한 실험 기능을 추가하지 않는다. 첫 공개 캠페인으로 네트워크와 연구 검증을 먼저 입증하고, 비화폐 조정은 장기 응용 후보로 유지하며 초기 ASI 연구 마일스톤에서는 제외한다. 실제 구현 전에는 모든 목표를 설계 상태로 표시한다.
+The P0–P3 implementation order is maintained. On the grounds of philosophical reinforcement, the initial distributed nodes do not add a national-scale allocation system, tokens, coercive policies, unauthorized AI self-improvement loops, or dangerous experimental features. The network and research verification are demonstrated first with the first public campaign; non-monetary coordination is kept as a long-term application candidate and excluded from the early ASI research milestones. Before actual implementation, all goals are marked as design status.
 
-## 26. v0.6 — 기술 목표 단일화 및 우선 적용 규칙
+## 26. v0.6 — Unifying the Technical Goal and Priority Rules
 
-이 절과 [ASI.md](ASI.md)는 앞선 버전의 응용 분야별 로드맵과 충돌할 때 우선 적용한다. 기술 목표는 **개방형 분산 집단 지능을 통해 범용 초인적 문제 해결 능력의 가능성을 검증**하는 것이다. 탈노동·탈화폐는 창립 목적이며 초기 제품 기능이 아니다. 사회적 목적·분산 운영·무보상·창립자 의무비 0원·공개 증거·사용자 동의·안전 게이트는 유지한다.
+This section and [ASI.md](ASI.md) take precedence where they conflict with the application-domain roadmaps of earlier versions. The technical goal is **to verify the possibility of general superhuman problem-solving capability through open distributed collective intelligence**. Post-labor and post-monetary society are founding purposes, not initial product features. Social purpose, distributed operation, no compensation, zero founder mandatory cost, public evidence, user consent, and safety gates are maintained.
 
-- P0~P3 네트워크 검증은 유지하되 첫 캠페인을 안전한 집단 추론 비교에 연결한다. 신규 산업별 제품, 블록체인, 학습 클러스터, 범용 원격 실행, 자동 자체 업데이트는 초기 구현 금지.
-- 실험은 연구자가 승인한 고정 평가기와 허용된 실행기에서만 수행하고, 단일 에이전트·독립 후보·협업을 동일 예산으로 비교한다. 연구 과제 자체가 권한을 부여하지 않는다.
-- 공개 연구 메모리는 검증 상태가 있는 증거의 저장소이며 모델의 자체 가중치 업데이트나 실행 권한의 변경을 의미하지 않는다. 소프트웨어 변경은 별도 인간 검토와 명시적 설치 승인으로 처리한다.
-- 기능 인수 기준: 동일 벤치마크 manifest와 예산으로 비교 결과 생성, 미완료·실패 포함, 독립 검증, 오프라인 창립자 조건, 승인되지 않은 비용 0건(테스트 범위), 신규 과제에서 일반화 평가. 결과가 부정적이어도 공개한다.
-- 코드 에이전트는 ASI.md의 단계별 게이트와 비목표를 우선 적용한다. 먼저 평가 하네스와 네트워크 수직 경로를 완성한다. ASI 달성, RSI 달성 또는 최신 SOTA 초월을 실험 없이 표시하지 않는다.
+- P0–P3 network verification is maintained, but the first campaign is connected to a safe comparison of collective inference. New industry-specific products, blockchains, training clusters, general remote execution, and automatic self-updates are prohibited in the initial implementation.
+- Experiments are performed only on fixed evaluators approved by researchers and on permitted executors, comparing a single agent, independent candidates, and collaboration under the same budget. A research task does not itself grant permissions.
+- Public research memory is a repository of evidence with verification status; it does not mean self-updating of model weights or changes to execution permissions. Software changes are handled through separate human review and explicit installation approval.
+- Functional acceptance criteria: comparison results are generated from the same benchmark manifest and budget, including incomplete and failed results; independent verification; operation under offline founder conditions; 0 unapproved costs (test scope); generalization evaluation on new tasks. Results are published even when they are negative.
+- Code agents apply the stage gates and non-goals of ASI.md first. The evaluation harness and the network vertical path are completed first. ASI achievement, RSI achievement, or surpassing the latest SOTA is not marked without experiments.
