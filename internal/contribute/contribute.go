@@ -455,6 +455,7 @@ func (n *Node) outcome(ctx context.Context, c candidate) runOutcome {
 		reserved = c.lim.APICostMicros
 	}
 	res, raw, err := runWorker(ctx, n.Worker, c.job)
+	n.lastWorkerErr = err // local diagnostics only; already scrubbed of job secrets, never published
 	if err != nil {
 		code := "WORKER_ERROR"
 		switch {
@@ -517,3 +518,7 @@ func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+// LastWorkerError returns the error of the most recent worker run, or nil. It is
+// local diagnostic state (secrets scrubbed) and is never written to events.
+func (n *Node) LastWorkerError() error { return n.lastWorkerErr }

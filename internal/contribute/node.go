@@ -45,6 +45,9 @@ type Node struct {
 	// the same label count once, and an empty label leaves the report
 	// independence_unconfirmed. The label is a self-declaration, not proof.
 	OperatorID string
+
+	// lastWorkerErr is the most recent worker error, kept for local diagnostics.
+	lastWorkerErr error
 }
 
 func (n *Node) now() time.Time {

@@ -378,7 +378,7 @@ func TestPaidRunStopsAtTheDailyBudgetAndNeverPublishesTheKey(t *testing.T) {
 		t.Fatalf("spend = %d micro-USD, want within (0, 250]", spent)
 	}
 	if result.Payload["failure_code"] != "BUDGET_EXCEEDED" {
-		t.Fatalf("a run that exhausts the daily budget must say so, payload = %v", result.Payload)
+		t.Fatalf("a run that exhausts the daily budget must say so, payload = %v, worker error = %v", result.Payload, worker.LastWorkerError())
 	}
 	ledgerBytes, err := os.ReadFile(filepath.Join(worker.DataDir, LedgerFileName))
 	if err != nil {
