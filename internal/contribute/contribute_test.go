@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -343,6 +344,7 @@ func TestPaidRunStopsAtTheDailyBudgetAndNeverPublishesTheKey(t *testing.T) {
 	t.Setenv("ABUNDANCE_TEST_OPENAI_KEY", key)
 
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // drain first: an unread body makes Windows reset the connection
 		if r.Header.Get("Authorization") != "Bearer "+key {
 			http.Error(w, "bad key", http.StatusUnauthorized)
 			return

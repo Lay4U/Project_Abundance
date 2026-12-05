@@ -128,3 +128,16 @@ def test_openai_http_error_is_a_provider_error():
         with pytest.raises(AdapterError) as info:
             _openai(fake.base_url).predict(ITEM, budget)
         assert info.value.code == "PROVIDER_ERROR"
+
+
+def test_system_proxy_settings_are_never_used_implicitly(monkeypatch):
+    # A proxy the participant never configured must not see requests (or API keys).
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # discard port: unusable if consulted
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    with FakeProvider(lambda body: (200, {"response": "ok"})) as fake:
+        adapter = OllamaAdapter(fake.base_url, "tiny", 5.0, 16)
+        assert adapter.predict(ITEM, Budget(0)) == "ok"
+        assert len(fake.requests) == 1

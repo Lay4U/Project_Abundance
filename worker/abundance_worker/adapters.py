@@ -90,6 +90,12 @@ def _is_loopback(host: str | None) -> bool:
     return host in LOOPBACK_HOSTS
 
 
+# No implicit proxies: urllib would otherwise pick up proxy settings from the
+# environment or, on Windows, the registry, and send the API key through a proxy
+# the participant never configured. Proxies must be an explicit future setting.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _post_json(url: str, body: dict[str, Any], headers: dict[str, str], timeout_s: float) -> dict[str, Any]:
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, method="POST")
@@ -97,7 +103,7 @@ def _post_json(url: str, body: dict[str, Any], headers: dict[str, str], timeout_
     for name, value in headers.items():
         request.add_header(name, value)
     try:
-        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+        with _OPENER.open(request, timeout=timeout_s) as response:
             payload = response.read()
     except urllib.error.HTTPError as exc:
         raise AdapterError(f"HTTP {exc.code}") from exc
