@@ -24,6 +24,7 @@ from abundance_worker.adapters import (
     NoneAdapter,
     OllamaAdapter,
     OpenAICompatibleAdapter,
+    result_contract,
 )
 from abundance_worker.budget import Budget, BudgetExceeded
 from abundance_worker.scrub import OutboundBlocked, check_outbound
@@ -102,6 +103,7 @@ def run_job(dataset_path: Path, config: dict[str, Any], out_path: Path) -> dict[
     except (UnicodeDecodeError, exact_match.DatasetError) as exc:
         raise JobConfigError(f"dataset: {exc}") from exc
     adapter, secret = build_adapter(config)
+    timeout_s = float(config.get("timeout_s", DEFAULT_TIMEOUT_S))
     initial_spent = int(config.get("spent_micros", 0))
     budget = Budget(int(config.get("budget_micros", 0)), initial_spent)
 
@@ -119,12 +121,12 @@ def run_job(dataset_path: Path, config: dict[str, Any], out_path: Path) -> dict[
         if failure_code is not None:
             break
 
-    doc = _result_doc(adapter.name, raw, items, predictions, failure_code, budget, initial_spent)
+    doc = _result_doc(adapter, timeout_s, raw, items, predictions, failure_code, budget, initial_spent)
     secrets = [secret] if secret else []
     try:
         check_outbound(doc, secrets=secrets)
     except OutboundBlocked as exc:
-        doc = _result_doc(adapter.name, raw, items, {}, "OUTBOUND_BLOCKED", budget, initial_spent)
+        doc = _result_doc(adapter, timeout_s, raw, items, {}, "OUTBOUND_BLOCKED", budget, initial_spent)
         doc["blocked_kind"] = exc.kind
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -134,7 +136,8 @@ def run_job(dataset_path: Path, config: dict[str, Any], out_path: Path) -> dict[
 
 
 def _result_doc(
-    adapter_name: str,
+    adapter: Any,
+    timeout_s: float,
     raw: bytes,
     items: list[dict[str, str]],
     predictions: dict[str, str],
@@ -146,7 +149,7 @@ def _result_doc(
         "schema": RESULT_SCHEMA,
         "executor": exact_match.EXECUTOR_ID,
         "executor_sha256": executor_sha256(),
-        "adapter": adapter_name,
+        "adapter": adapter.name,
         "dataset_sha256": hashlib.sha256(raw).hexdigest(),
         "metric": exact_match.METRIC,
         "cost": {
@@ -155,6 +158,17 @@ def _result_doc(
             "reserved_micros_open": budget.reserved_micros,
         },
     }
+    doc.update(
+        result_contract(
+            adapter,
+            timeout_s=timeout_s,
+            budget_micros=budget.limit_micros,
+            failure_code=failure_code,
+            spent_micros_this_run=budget.spent_micros - initial_spent,
+            unknown_micros_this_run=budget.unknown_micros,
+            reserved_micros_open=budget.reserved_micros,
+        )
+    )
     if failure_code is None:
         scored = exact_match.score(items, predictions)
         doc.update({"status": "succeeded", **scored})

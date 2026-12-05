@@ -1,0 +1,36 @@
+{
+  "scenario": "n4-relay-down",
+  "steps": [
+    {
+      "at": "525ms",
+      "name": "two nodes synced with relay up",
+      "detail": {
+        "b_events": 2,
+        "relay": "/ip4/127.0.0.1/tcp/7799/p2p/12D3KooWDcL4xExkfBVmn6nvCJHa9EtSFYzq6imQWzwZ4Guvuo9y"
+      }
+    },
+    {
+      "at": "530ms",
+      "name": "relay process killed",
+      "detail": {
+        "at": "2026-12-05T21:00:40.8304616Z"
+      }
+    },
+    {
+      "at": "659ms",
+      "name": "a restarted with dead relay in its flags",
+      "detail": {
+        "a_events": 4
+      }
+    },
+    {
+      "at": "867ms",
+      "name": "b synced over direct path after relay loss",
+      "detail": {
+        "b_events": 4,
+        "b_pull_ms": 122,
+        "since_relay_kill_ms": 342
+      }
+    }
+  ]
+}

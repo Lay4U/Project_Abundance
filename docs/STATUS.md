@@ -1006,7 +1006,7 @@ Scope implemented: `tasks/T5_P3.md` items 1–6, with the gaps listed below. Bui
 
 | Field | Source in the local index | Null when |
 |---|---|---|
-| `accepted_unique_results` | tasks with a `succeeded` result and a `reproduced` verify report | never (count; 0 when none) |
+| `accepted_unique_results` | tasks with a `succeeded` result and a `reproduced` verify report *(superseded by V07-02: see the note after this table)* | never (count; 0 when none) |
 | `attempts_total` | `result.submitted` events | never (count) |
 | `failed_attempts` | `result.submitted` with status other than `succeeded` | never (count) |
 | `duplicate_attempts` | results beyond the first per task | never (count) |
@@ -1019,6 +1019,8 @@ Scope implemented: `tasks/T5_P3.md` items 1–6, with the gaps listed below. Bui
 | `available_artifacts` | indexed artifacts whose bytes are in the CAS | index has no CAS |
 | `replica_availability` | only after a peer probe, which the API does not run | **always** (from the API) |
 | `mandatory_founder_cost_usd` | no founder cost accounting exists | **always** |
+
+> **Superseded by V07-02 (v0.7 round 1).** The `accepted_unique_results` definition above no longer applies. It now counts only results whose verification state is `reproduced` under the campaign's minimum-independent-operators policy (default 2, counted per operator label). Signature count, verdict agreement and participant counts are reported separately. Old events are kept and read as `evidence_incomplete`; they are not promoted. See `docs/verification/V07-02.md`. The text below is kept as the P3 record.
 
 `accepted_unique_results` does not check verifier independence, because P2 does not enforce it either. `known_api_cost_usd` includes amounts whose outcome is unknown, so it is a floor, and `unknown_cost_attempts` says how many attempts that affects. The metrics function does a full scan of the local index.
 
@@ -1100,3 +1102,78 @@ Also NOT RUN, as required by §15 for P3: at least 3 independent operating peers
 7. **Copyright holder** in `NOTICE` is a placeholder (`Project Abundance contributors`). The project owner should set the legal name.
 8. **Dependencies:** `go.sum` was already present and was not changed. The Go dependency licenses were not audited; `NOTICE` says each keeps its own license.
 9. **Security review** (the §21 P3 gate) and independent operators (§15 P3 gate) have not been done.
+
+---
+
+# STATUS — v0.7 round 1 (V07-01 to V07-10)
+
+Base `f52afed` with an uncommitted working tree (`git status` lists the v0.7 changes). Brief: `docs/Project_Abundance_v0.7_NEXT_DEVELOPMENT.md` (Korean). Local plan: `tasks/V07_PLAN.md`. Each task's evidence is in `docs/verification/`. Nothing in this round is committed, tagged, released, or run against real participants.
+
+The status values follow brief §16: PASS, PARTIAL, FAIL, NOT RUN, BLOCKED. A PASS names its scope.
+
+## Per-task status
+
+| Task | Status | Record | Reason and scope |
+|---|---|---|---|
+| V07-01 CI, supply chain, JCS vectors | PARTIAL | [V07-01](verification/V07-01.md) | Local checks pass; govulncheck findings remediated (Go 1.26.11, gorilla/websocket fix commit), GO-2024-3218 allowlisted — see V07-01 addendum. CI run: pending push. Race job runs only in CI. |
+| V07-02 Verification policy and independence | PASS (fixture scope) | [V07-02](verification/V07-02.md) | Two-operator reproduction on real machines: NOT RUN. Tests use in-process fixtures. |
+| V07-03 Consent, cost, stop, key file | PARTIAL | [V07-03](verification/V07-03.md) | Real process cancel, mocked API timeout and Windows ACL tested. Unix tests and `-race` not run here. No real paid call. Memory cap validated, not enforced. |
+| V07-04 Local network lab, telemetry | PARTIAL | [V07-04](verification/V07-04.md) | Loopback multi-process lab 4/4 PASS (N2, N7, N4-local direct path, N6-local). N1, N3, N5 and cross-operator runs BLOCKED (need three independent operators). Telemetry not reachable from the CLI. |
+| V07-05 Adapter contract, manual CLI | PARTIAL | [V07-05](verification/V07-05.md) | CLI PASS. Real model smoke NOT RUN (no model or provider approved). |
+| V07-06 Eval harness S1 to S4 | PASS (fixture only) | [V07-06](verification/V07-06.md) | Real model outputs NOT RUN; held-out run NOT RUN. Report labelled `fixture-only`. No claim about collective intelligence. |
+| V07-07 Site artifact copies | PASS (local) | [V07-07](verification/V07-07.md) | Symlink refusal test skipped on this Windows host (no symlink privilege). |
+| V07-08 Operator onboarding | PARTIAL (document only) | [V07-08](verification/V07-08.md) | Real participants BLOCKED (independent operators and reviewed release do not exist). |
+| V07-09 Security and supply-chain gate | Documents PASS; independent review BLOCKED | [V07-09](verification/V07-09.md) | SECURITY.md, THREAT_MODEL.md and CHANGELOG.md written. Independent review BLOCKED. SBOM script not implemented. |
+| V07-10 Release design | NOT RUN (design only) | [V07-10](verification/V07-10.md) | `docs/RELEASE.md` only. No release workflow, tag, signature, SBOM or release. |
+
+## A01–A12 (brief §14)
+
+Rule used this round: a row is PASS only when every §14 requirement for it has evidence. Where the baseline was PASS but a §14 requirement was not evidenced, the row is marked PARTIAL and the change is labelled "downgraded". Rows move up only on the evidence named.
+
+| ID | Baseline (f52afed) | Round 1 | Evidence and scope | Still open |
+|---|---|---|---|---|
+| A01 | PARTIAL | PARTIAL | V07-04 N2 founder-off on loopback, separate processes | Independent real nodes after founder shutdown: BLOCKED |
+| A02 | PARTIAL | PARTIAL | No change | Multi-network operation without GitHub, web or central DB: BLOCKED (N3) |
+| A03 | PARTIAL | PARTIAL | V07-04 N4-local, direct path only (relay killed, direct link kept) | NAT/CGNAT tests (N5) BLOCKED; relayed path not driven in the lab; re-discovery untested |
+| A04 | PASS (in-process) | PASS (in-process and loopback multi-process) | V07-04 N7 partition and rejoin: six ids, no loss or duplicate | Not across networks |
+| A05 | PASS | PARTIAL (downgraded) | Existing signature, replay and size tests; V07-07 artifact checks | Compression-bomb and path tests for archive import not added (V07-03 item 1) |
+| A06 | PARTIAL | PARTIAL | V07-02 verification states; V07-06 offline rescoring of a bundle | Third-party re-verification of a public bundle: NOT RUN |
+| A07 | PARTIAL | PARTIAL | V07-04 N6-local archive restore on loopback; payload hashes match | Independent archive replicas: BLOCKED |
+| A08 | PARTIAL | PARTIAL | V07-03 scrubbing of stderr and errors; V07-05 import refusal; V07-06 canary scan | Prompts not scrubbed; pattern-based; full publication-path coverage not shown |
+| A09 | PASS (loopback fakes) | PARTIAL (downgraded) | V07-03 reservation, timeout, cancel and ledger tests; no paid call | Real approved model smoke: NOT RUN |
+| A10 | PASS | PARTIAL (downgraded) | V07-03 remote task rejection tests | Independent security review: BLOCKED |
+| A11 | PARTIAL | PASS (loopback fixture scope) | V07-07 site copies artifacts; loopback read without credentials matches every sha256 | Download from a non-loopback host: NOT RUN |
+| A12 | PARTIAL | PARTIAL | V07-01 CI definition; local gate | Clean clone and clean machine install: NOT RUN; V07-08 participants BLOCKED |
+
+## G0–G4 (brief §14)
+
+| Gate | Status | Reason |
+|---|---|---|
+| G0 Local | PARTIAL | Local gates passed in V07-01 to V07-07 records (gofmt, vet, Go tests, pytest). Not met in full: CI result pending push; `-race` not run locally; no clean clone. |
+| G1 Distributed | BLOCKED | Needs three or more independent operators on separate networks and N1 to N7 results. Not available. |
+| G2 Research | BLOCKED | Needs an approved model's non-risky output submitted and two or more independent verifications. Harness ready; only fixture output exists. |
+| G3 Public evidence | BLOCKED | Needs a third party to download the public bundle and score it offline. Local rescoring and mirror checks pass in fixture scope only. |
+| G4 Release | BLOCKED | Requires G1 to G3, independent security review and a signed candidate. None exists. |
+
+CI result: **pending push**. No CI run URL exists for this round.
+
+## Open issues
+
+1. **Intermittent panic in `internal/p2p`** (`basic_host.newStreamHandler`, go-libp2p v0.52.0). Seen once in a full run in V07-04 and once in V07-06. Not root-caused; full panic text was not captured. Repeat with `go test -count=20 ./internal/p2p/` and keep the full output.
+2. **One transient `disputed` verdict** in `internal/contribute` (`TestThreeNodesRunVerifyAndExport` or `TestVerifierWithoutOperatorLabelIsUnconfirmed`) during a full run while other workstreams edited the package. Not reproduced in later runs. Not root-caused.
+3. **govulncheck allowlist.** `scripts/govulncheck_allowlist.json` allowlists **GO-2024-3218** (go-libp2p-kad-dht; no upstream fix; reviewed 2026-12-06). This is a review decision, not a fix. The V07-01 run also reported standard-library findings (fixed in go1.26.9 to go1.26.11; `go.mod` pins go1.26.6) and GO-2026-6278 in gorilla/websocket. Those were not re-run or confirmed closed in this round.
+4. **`-race` runs only in CI.** No C compiler on the development machine. The first CI run is the evidence.
+5. **Unix-only checks not executed here:** key-file permission tests, process-group kill tests, symlink refusal test (skipped on Windows).
+6. **Memory cap not enforced** (validated only). Windows tree-kill uses `taskkill /T`, not a job object.
+7. **Real providers never called.** Cost behaviour under real billing is unmeasured.
+
+## Superseded P3 semantics
+
+The P3 description of `accepted_unique_results` (the §21 table and the note below it) is superseded by V07-02. Those lines are kept as the P3 record and carry a "superseded" note. The current definition is in `docs/verification/V07-02.md`.
+
+## Documents added or updated this round
+
+- Policy and public documents: [SECURITY.md](../SECURITY.md), [docs/THREAT_MODEL.md](THREAT_MODEL.md), [CHANGELOG.md](../CHANGELOG.md), [docs/OPERATOR_ONBOARDING.md](OPERATOR_ONBOARDING.md) (draft, NOT LIVE), [docs/RELEASE.md](RELEASE.md) (design only).
+- Linked from [README.md](../README.md), [JOIN.md](../JOIN.md) and [docs/ko/README.md](ko/README.md).
+
+Link check over all Markdown files in the repository, run after these edits: 37 files, 102 relative links, 0 broken, 0 advisory anchor misses.

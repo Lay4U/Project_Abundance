@@ -19,6 +19,8 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("api_key", re.compile(r"sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{16,}")),
     ("api_key", re.compile(r"AKIA[0-9A-Z]{16}")),
     ("bearer_token", re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/\-]{16,}")),
+    ("url_credentials", re.compile(r"://[^/\s:@]+:[^@\s/]+@")),
+    ("url_secret_query", re.compile(r"(?i)[?&](?:api[_-]?key|key|token|access_token|secret)=[^&\s\"']+")),
     ("email", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
     (
         "phone",

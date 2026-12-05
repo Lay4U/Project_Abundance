@@ -16,6 +16,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 )
 
@@ -30,10 +31,21 @@ const (
 	defaultMaxMinutes             = 30
 	maxMinutesLimit               = 24 * 60
 	maxDailyAPIUSDLimit           = 100.0
+	maxTokensLimit                = 8192
 	microsPerUSD            int64 = 1_000_000
 )
 
+// Default caps. Each one is an upper bound a task can never raise.
+const (
+	DefaultMaxInputKB  = 1024
+	DefaultMaxOutputKB = 256
+	DefaultMaxMemoryMB = 512
+	DefaultMaxDiskMB   = 64
+)
+
 var knownAdapters = []string{AdapterNone, AdapterOllama, AdapterOpenAICompatible}
+
+var operatorIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{0,64}$`)
 
 var (
 	ErrUnknownAdapter       = errors.New("policy: adapter is not known")
@@ -43,34 +55,66 @@ var (
 	ErrInsecureAPIURL       = errors.New("policy: a paid API URL must be https (http only for loopback)")
 	ErrConsentInvalid       = errors.New("policy: consent value is out of range")
 	ErrPaidAdapterNoBudget  = errors.New("policy: a paid adapter needs a daily_api_usd above zero")
+	ErrExternalModelScope   = errors.New("policy: a paid external model needs the external_model consent scope")
 	ErrContributionDisabled = errors.New("policy: contribution is disabled in local consent")
+	ErrPublishEvidenceOff   = errors.New("policy: publishing verification evidence is not enabled in local consent")
 )
 
-// Consent is this node's standing permission. The zero value is not used:
-// Default returns the policy a node has before anyone opts in.
+// Consent is this node's standing permission. Default returns the policy a node
+// has before anyone opts in; Load starts from Default, so a consent file written
+// before a field existed keeps that field's safe default.
 type Consent struct {
-	// ContributionEnabled must be true before `contribute start` runs any work.
+	// OperatorID labels this node's operator in verify.report events. Independence
+	// is counted per operator label, so two keys with one label count once.
+	// It is a self-declaration. Empty means the report stays independence_unconfirmed.
+	OperatorID string `json:"operator_id"`
+
+	// Execute scope. ContributionEnabled must be true before `contribute start`
+	// runs any work or any result is submitted.
 	ContributionEnabled bool `json:"contribution_enabled"`
-	// DailyAPIUSD caps paid spend per UTC day. Zero means no paid call at all.
-	DailyAPIUSD float64 `json:"daily_api_usd"`
-	// MaxMinutes caps one `contribute start` session in minutes.
-	MaxMinutes int `json:"max_minutes"`
 	// AllowedExecutors lists approved executor ids this node will run.
 	AllowedExecutors []string `json:"allowed_executors"`
 	// AllowedAdapters lists the adapters this node may use.
 	AllowedAdapters []string `json:"allowed_adapters"`
 	// ApprovedCampaigns lists campaign ids this node's policy trusts (DEVELOPMENT.md section 6.1).
-	ApprovedCampaigns []string      `json:"approved_campaigns"`
-	OpenAI            *OpenAIConfig `json:"openai,omitempty"`
-	Ollama            *OllamaConfig `json:"ollama,omitempty"`
+	ApprovedCampaigns []string `json:"approved_campaigns"`
+
+	// External model scope. Permits a paid, network-reaching model (openai-compatible).
+	// It is separate from the budget: a budget without this scope still spends nothing.
+	ExternalModel bool `json:"external_model"`
+	// DailyAPIUSD caps paid spend per UTC day. Zero means no paid call at all.
+	DailyAPIUSD float64 `json:"daily_api_usd"`
+
+	// PublishEvidence permits `contribute verify` to publish a verify.report.
+	PublishEvidence bool `json:"publish_evidence"`
+
+	// Relay and archive are opt-out roles. Both are off by default. Their operational
+	// settings (settings.json) are owned by the network layer; these scopes record consent.
+	Relay        bool `json:"relay"`
+	Archive      bool `json:"archive"`
+	MaxRelayKbps int  `json:"max_relay_kbps"`
+	MaxArchiveGB int  `json:"max_archive_gb"`
+
+	// MaxMinutes caps one `contribute start` session in minutes.
+	MaxMinutes int `json:"max_minutes"`
+	// Resource caps applied to every run before it starts.
+	MaxInputKB  int `json:"max_input_kb"`
+	MaxOutputKB int `json:"max_output_kb"`
+	MaxMemoryMB int `json:"max_memory_mb"`
+	MaxDiskMB   int `json:"max_disk_mb"`
+
+	OpenAI *OpenAIConfig `json:"openai,omitempty"`
+	Ollama *OllamaConfig `json:"ollama,omitempty"`
 }
 
-// OpenAIConfig describes a paid chat-completions endpoint. It holds the name of
-// the environment variable that carries the key, never the key itself.
+// OpenAIConfig describes a paid chat-completions endpoint. It names where the key
+// comes from: an environment variable (APIKeyEnv) or a local file (APIKeyFile).
+// The key itself is never stored in consent.
 type OpenAIConfig struct {
 	BaseURL            string  `json:"base_url"`
 	Model              string  `json:"model"`
-	APIKeyEnv          string  `json:"api_key_env"`
+	APIKeyEnv          string  `json:"api_key_env,omitempty"`
+	APIKeyFile         string  `json:"api_key_file,omitempty"`
 	PriceInUSDPerMTok  float64 `json:"price_in_usd_per_mtok"`
 	PriceOutUSDPerMTok float64 `json:"price_out_usd_per_mtok"`
 	MaxOutputTokens    int     `json:"max_output_tokens"`
@@ -83,16 +127,27 @@ type OllamaConfig struct {
 	MaxOutputTokens int    `json:"max_output_tokens"`
 }
 
-// Default is the policy of a node that has not opted in: no contribution,
-// no paid call, no executor, and only the free baseline adapter.
+// Default is the policy of a node that has not opted in: read-only, no
+// contribution, no paid call, no executor, relay and archive off, and only the
+// free baseline adapter.
 func Default() Consent {
 	return Consent{
 		ContributionEnabled: false,
-		DailyAPIUSD:         0,
-		MaxMinutes:          defaultMaxMinutes,
 		AllowedExecutors:    []string{},
 		AllowedAdapters:     []string{AdapterNone},
 		ApprovedCampaigns:   []string{},
+		ExternalModel:       false,
+		DailyAPIUSD:         0,
+		PublishEvidence:     false,
+		Relay:               false,
+		Archive:             false,
+		MaxRelayKbps:        0,
+		MaxArchiveGB:        0,
+		MaxMinutes:          defaultMaxMinutes,
+		MaxInputKB:          DefaultMaxInputKB,
+		MaxOutputKB:         DefaultMaxOutputKB,
+		MaxMemoryMB:         DefaultMaxMemoryMB,
+		MaxDiskMB:           DefaultMaxDiskMB,
 	}
 }
 
@@ -101,8 +156,29 @@ func (c Consent) Validate() error {
 	if math.IsNaN(c.DailyAPIUSD) || math.IsInf(c.DailyAPIUSD, 0) || c.DailyAPIUSD < 0 || c.DailyAPIUSD > maxDailyAPIUSDLimit {
 		return fmt.Errorf("%w: daily_api_usd must be between 0 and %v", ErrConsentInvalid, maxDailyAPIUSDLimit)
 	}
-	if c.MaxMinutes < 1 || c.MaxMinutes > maxMinutesLimit {
-		return fmt.Errorf("%w: max_minutes must be between 1 and %d", ErrConsentInvalid, maxMinutesLimit)
+	if !operatorIDPattern.MatchString(c.OperatorID) {
+		return fmt.Errorf("%w: operator_id must be 0-64 letters, digits, '.', '_', ':' or '-'", ErrConsentInvalid)
+	}
+	if err := inRange("max_minutes", c.MaxMinutes, 1, maxMinutesLimit); err != nil {
+		return err
+	}
+	if err := inRange("max_input_kb", c.MaxInputKB, 1, 16*1024); err != nil {
+		return err
+	}
+	if err := inRange("max_output_kb", c.MaxOutputKB, 1, 16*1024); err != nil {
+		return err
+	}
+	if err := inRange("max_memory_mb", c.MaxMemoryMB, 64, 16*1024); err != nil {
+		return err
+	}
+	if err := inRange("max_disk_mb", c.MaxDiskMB, 1, 4*1024); err != nil {
+		return err
+	}
+	if err := inRange("max_relay_kbps", c.MaxRelayKbps, 0, 1_000_000); err != nil {
+		return err
+	}
+	if err := inRange("max_archive_gb", c.MaxArchiveGB, 0, 10_000); err != nil {
+		return err
 	}
 	for _, id := range c.AllowedExecutors {
 		if _, ok := approvedByID(id); !ok {
@@ -121,6 +197,9 @@ func (c Consent) Validate() error {
 		if err := checkLoopbackHTTP(c.Ollama.BaseURL); err != nil {
 			return err
 		}
+		if err := inRange("ollama.max_output_tokens", c.Ollama.MaxOutputTokens, 0, maxTokensLimit); err != nil {
+			return err
+		}
 	}
 	if slices.Contains(c.AllowedAdapters, AdapterOpenAICompatible) {
 		if c.OpenAI == nil {
@@ -129,6 +208,16 @@ func (c Consent) Validate() error {
 		if err := checkAPIURL(c.OpenAI.BaseURL); err != nil {
 			return err
 		}
+		if err := inRange("openai.max_output_tokens", c.OpenAI.MaxOutputTokens, 0, maxTokensLimit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func inRange(name string, v, lo, hi int) error {
+	if v < lo || v > hi {
+		return fmt.Errorf("%w: %s must be between %d and %d", ErrConsentInvalid, name, lo, hi)
 	}
 	return nil
 }
@@ -138,7 +227,8 @@ func (c Consent) ApprovesCampaign(campaignID string) bool {
 	return slices.Contains(c.ApprovedCampaigns, campaignID)
 }
 
-// Load reads consent from dir. A missing file is the default policy.
+// Load reads consent from dir. A missing file is the default policy. Fields the
+// file does not name keep their default values.
 func Load(dir string) (Consent, error) {
 	path := ConsentPath(dir)
 	data, err := os.ReadFile(path)
@@ -150,7 +240,7 @@ func Load(dir string) (Consent, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	var c Consent
+	c := Default()
 	if err := dec.Decode(&c); err != nil {
 		return Consent{}, fmt.Errorf("policy: %s is not a consent file: %w", path, err)
 	}

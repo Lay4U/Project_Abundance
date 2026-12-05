@@ -1,0 +1,56 @@
+{
+  "scenario": "n6-archive-restore",
+  "steps": [
+    {
+      "at": "208ms",
+      "name": "origin bundle exported",
+      "detail": {
+        "campaign": "sha256:5a77eaa9cb5273cd23fd5c9b41022d19f3f6eaccba98442da2390e17a378b902",
+        "files": {
+          "artifacts/5a77eaa9cb5273cd23fd5c9b41022d19f3f6eaccba98442da2390e17a378b902": "5a77eaa9cb5273cd23fd5c9b41022d19f3f6eaccba98442da2390e17a378b902",
+          "artifacts/fe027187e6b5eee9c9dd3a20d7c67f5ace9c4efe0b411ba80efdefaccc6cad2c": "fe027187e6b5eee9c9dd3a20d7c67f5ace9c4efe0b411ba80efdefaccc6cad2c",
+          "events.jsonl": "588d25649789766c08f091d7dac053e686a135deaf80f447983ce402b0700a4b",
+          "manifest.json": "104d41bd2f1fbd0e2c4be2654cb7422d55d43b468b8eee5ec97453c9721282ed"
+        }
+      }
+    },
+    {
+      "at": "480ms",
+      "name": "archive pulled events",
+      "detail": {
+        "archive_status": "artifacts 2 addresses registered"
+      }
+    },
+    {
+      "at": "486ms",
+      "name": "origin process and data dir deleted"
+    },
+    {
+      "at": "715ms",
+      "name": "restored bundle matches origin",
+      "detail": {
+        "manifest_core": {
+          "artifact_count": 2,
+          "artifact_hashes": [
+            "5a77eaa9cb5273cd23fd5c9b41022d19f3f6eaccba98442da2390e17a378b902",
+            "fe027187e6b5eee9c9dd3a20d7c67f5ace9c4efe0b411ba80efdefaccc6cad2c"
+          ],
+          "campaign_id": "sha256:5a77eaa9cb5273cd23fd5c9b41022d19f3f6eaccba98442da2390e17a378b902",
+          "event_count": 2,
+          "event_ids": [
+            "sha256:addcd9d9969e7d2df0fd33eba2d2bafa5829d7f6d1f12a388a5a3f0757230291",
+            "sha256:f737c5fefdb07cdae688c5848b3345661e27ce91fd68a7a9f6b2106a2cfa46ec"
+          ]
+        },
+        "manifest_signer_note": "origin manifest signed by origin key; restored manifest signed by restorer key",
+        "origin_manifest_sha": "104d41bd2f1fbd0e2c4be2654cb7422d55d43b468b8eee5ec97453c9721282ed",
+        "payload_files": {
+          "artifacts/5a77eaa9cb5273cd23fd5c9b41022d19f3f6eaccba98442da2390e17a378b902": "5a77eaa9cb5273cd23fd5c9b41022d19f3f6eaccba98442da2390e17a378b902",
+          "artifacts/fe027187e6b5eee9c9dd3a20d7c67f5ace9c4efe0b411ba80efdefaccc6cad2c": "fe027187e6b5eee9c9dd3a20d7c67f5ace9c4efe0b411ba80efdefaccc6cad2c",
+          "events.jsonl": "588d25649789766c08f091d7dac053e686a135deaf80f447983ce402b0700a4b"
+        },
+        "restored_manifest_sha": "09eb6c81f46c14f148f24e49a3765400d87ee53a58702b952c6d06384a7bf967"
+      }
+    }
+  ]
+}

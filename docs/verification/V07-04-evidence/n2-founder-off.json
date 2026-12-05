@@ -1,0 +1,64 @@
+{
+  "scenario": "n2-founder-off",
+  "steps": [
+    {
+      "at": "275ms",
+      "name": "seeded founder campaign",
+      "detail": {
+        "campaign": "sha256:91bf70c012496717f60c3c4710c308b4945fd049f9ba5967ea2f7f6a5cb121b0",
+        "events_on_founder": 2
+      }
+    },
+    {
+      "at": "539ms",
+      "name": "bob and carol hold founder campaign",
+      "detail": {
+        "bob": 2,
+        "carol": 2
+      }
+    },
+    {
+      "at": "544ms",
+      "name": "founder process killed",
+      "detail": {
+        "at": "2026-12-05T21:00:38.4039354Z"
+      }
+    },
+    {
+      "at": "650ms",
+      "name": "bob seeded new campaign and restarted",
+      "detail": {
+        "bob_events": 4,
+        "campaign": "sha256:27e33c1f157e5677a01638b70c8a5daa6198dc73226a163fb33319831ee7a77a"
+      }
+    },
+    {
+      "at": "868ms",
+      "name": "carol converged with bob without founder",
+      "detail": {
+        "carol_events": 4,
+        "carol_pull_ms": 123,
+        "since_founder_kill_ms": 329
+      }
+    },
+    {
+      "at": "889ms",
+      "name": "final event sets",
+      "detail": {
+        "bob_ids": [
+          "sha256:53745a80d7fc99de1fd0a66c7090493bd30900cf83bfde26bdc83d0506ea2eb7",
+          "sha256:54f689c9c23b7744a6ae76f240096be1c68a0e12c0184045ea8e7555bea0f66c",
+          "sha256:550e040c581758dbf99c66cf2079ef6746fcf34d8504806a10b7ce2caab03a98",
+          "sha256:df14446f94bc8cb9e400ff83499c6a6612dab98e13c04aa96c48a2cd3f98d60d"
+        ],
+        "carol_ids": [
+          "sha256:53745a80d7fc99de1fd0a66c7090493bd30900cf83bfde26bdc83d0506ea2eb7",
+          "sha256:54f689c9c23b7744a6ae76f240096be1c68a0e12c0184045ea8e7555bea0f66c",
+          "sha256:550e040c581758dbf99c66cf2079ef6746fcf34d8504806a10b7ce2caab03a98",
+          "sha256:df14446f94bc8cb9e400ff83499c6a6612dab98e13c04aa96c48a2cd3f98d60d"
+        ],
+        "equal": true
+      }
+    }
+  ]
+}

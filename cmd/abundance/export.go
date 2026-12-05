@@ -100,17 +100,18 @@ func cmdSite(out, errOut io.Writer, args []string) int {
 	fs.SetOutput(errOut)
 	bundle := fs.String("bundle", "", "export bundle directory or zip file (required)")
 	dst := fs.String("out", "", "output directory for the static site (required)")
+	maxFile := fs.Int64("max-file-bytes", site.DefaultMaxFileBytes, "refuse any artifact or bundle zip larger than this many bytes")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
 	if *bundle == "" || *dst == "" {
 		return fail(errOut, errors.New("site build needs --bundle and --out"))
 	}
-	if err := site.Build(*bundle, *dst); err != nil {
+	if err := site.BuildWithOptions(*bundle, *dst, site.Options{MaxFileBytes: *maxFile}); err != nil {
 		return fail(errOut, err)
 	}
-	fmt.Fprintf(out, "static site written to %s (%s, %s, %s)\n",
-		*dst, site.IndexFile, site.EventsFile, site.ManifestFile)
+	fmt.Fprintf(out, "static site written to %s (%s, %s, %s, %s, artifacts under %s)\n",
+		*dst, site.IndexFile, site.EventsFile, site.ManifestFile, site.ArtifactsIndexFile, site.ArtifactsOutDir)
 	return 0
 }
 

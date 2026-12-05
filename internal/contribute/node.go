@@ -40,6 +40,11 @@ type Node struct {
 	NetworkID string
 	// Now is the clock used for created_at and expiry. Nil means the wall clock.
 	Now func() time.Time
+	// OperatorID is the operator label this node declares in its verify.report
+	// events. Independence is counted per operator, not per key: two keys with
+	// the same label count once, and an empty label leaves the report
+	// independence_unconfirmed. The label is a self-declaration, not proof.
+	OperatorID string
 }
 
 func (n *Node) now() time.Time {

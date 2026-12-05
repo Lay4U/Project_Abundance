@@ -29,9 +29,30 @@ const (
 	ManifestFile = "manifest.json"
 )
 
+// Options tunes Build. The zero value uses the defaults.
+type Options struct {
+	// MaxFileBytes caps every file copied into the site (each artifact and the
+	// bundle zip). Zero means DefaultMaxFileBytes.
+	MaxFileBytes int64
+}
+
 // Build renders the bundle at input (a directory, or a .zip made by
-// `abundance export`) into outDir. outDir is created if missing.
+// `abundance export`) into outDir with default options.
 func Build(input, outDir string) error {
+	return BuildWithOptions(input, outDir, Options{})
+}
+
+// BuildWithOptions renders the bundle at input into outDir. outDir is created if
+// missing. Every check runs before the first write, so a refused bundle or
+// artifact leaves outDir without a new index.html.
+func BuildWithOptions(input, outDir string, opts Options) error {
+	max := opts.MaxFileBytes
+	if max == 0 {
+		max = DefaultMaxFileBytes
+	}
+	if max < 0 {
+		return fmt.Errorf("site: MaxFileBytes must not be negative, got %d", max)
+	}
 	bundle, cleanup, err := openBundle(input)
 	if err != nil {
 		return err
@@ -49,20 +70,52 @@ func Build(input, outDir string) error {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return fmt.Errorf("site: creating %s: %w", outDir, err)
 	}
-	if err := copyFile(filepath.Join(bundle, export.ManifestFile), filepath.Join(outDir, ManifestFile)); err != nil {
+	records, err := artifactRecords(bundle, outDir, m, max)
+	if err != nil {
 		return err
 	}
+	if zipPath := bundleZipPath(input); zipPath != "" {
+		rec, err := bundleZipRecord(zipPath, outDir, max)
+		if err != nil {
+			return err
+		}
+		records = append(records, rec)
+	}
+
+	manifestData, err := os.ReadFile(filepath.Join(bundle, export.ManifestFile))
+	if err != nil {
+		return fmt.Errorf("site: reading manifest: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, ManifestFile), manifestData, 0o644); err != nil {
+		return fmt.Errorf("site: writing %s: %w", ManifestFile, err)
+	}
+	records = append(records, jsonRecord(kindManifest, ManifestFile, manifestData))
+
 	eventsJSON, err := json.MarshalIndent(events, "", "  ")
 	if err != nil {
 		return fmt.Errorf("site: encoding events: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, EventsFile), append(eventsJSON, '\n'), 0o644); err != nil {
+	eventsJSON = append(eventsJSON, '\n')
+	if err := os.WriteFile(filepath.Join(outDir, EventsFile), eventsJSON, 0o644); err != nil {
 		return fmt.Errorf("site: writing %s: %w", EventsFile, err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, IndexFile), []byte(renderIndex(m, events)), 0o644); err != nil {
+	records = append(records, jsonRecord(kindEvents, EventsFile, eventsJSON))
+
+	if err := writeArtifactsDoc(outDir, m.CampaignID, records); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(outDir, IndexFile), []byte(renderIndex(m, events, records)), 0o644); err != nil {
 		return fmt.Errorf("site: writing %s: %w", IndexFile, err)
 	}
 	return nil
+}
+
+// bundleZipPath returns input when it is a zip, or "" for a directory.
+func bundleZipPath(input string) string {
+	if strings.EqualFold(filepath.Ext(input), ".zip") {
+		return input
+	}
+	return ""
 }
 
 // openBundle returns a directory holding the bundle. For a zip it extracts into
@@ -110,20 +163,9 @@ func readEvents(path string) ([]*protocol.Event, error) {
 	return out, nil
 }
 
-func copyFile(src, dst string) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return fmt.Errorf("site: reading %s: %w", src, err)
-	}
-	if err := os.WriteFile(dst, data, 0o644); err != nil {
-		return fmt.Errorf("site: writing %s: %w", dst, err)
-	}
-	return nil
-}
-
 // renderIndex builds the single HTML page. It has no script and a CSP that
 // allows only inline styles, so nothing in the bundle can execute.
-func renderIndex(m export.Manifest, events []*protocol.Event) string {
+func renderIndex(m export.Manifest, events []*protocol.Event, files []FileRecord) string {
 	var b strings.Builder
 	esc := html.EscapeString
 	b.WriteString("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
@@ -142,6 +184,18 @@ func renderIndex(m export.Manifest, events []*protocol.Event) string {
 	for i, e := range events {
 		fmt.Fprintf(&b, "<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n",
 			i+1, esc(e.Kind), esc(e.TaskID), esc(e.EventID), esc(e.AuthorKey), esc(e.CreatedAt))
+	}
+	b.WriteString("</tbody>\n</table>\n")
+	b.WriteString("<h2>Files</h2>\n<p>Each artifact is addressed by its sha256 and was re-hashed while it was copied. ")
+	fmt.Fprintf(&b, "Machine-readable list: <a href=\"%s\">%s</a>.</p>\n", ArtifactsIndexFile, ArtifactsIndexFile)
+	b.WriteString("<table>\n<thead><tr><th>kind</th><th>file</th><th>sha256</th><th>bytes</th><th>declared type</th><th>license</th></tr></thead>\n<tbody>\n")
+	for _, f := range files {
+		license := "not recorded"
+		if f.License != nil {
+			license = *f.License
+		}
+		fmt.Fprintf(&b, "<tr><td>%s</td><td><a href=\"%s\">%s</a></td><td>%s</td><td>%d</td><td>%s</td><td>%s</td></tr>\n",
+			esc(f.Kind), esc(f.Path), esc(f.Path), esc(f.SHA256), f.SizeBytes, esc(f.DeclaredMIME), esc(license))
 	}
 	b.WriteString("</tbody>\n</table>\n</body>\n</html>\n")
 	return b.String()

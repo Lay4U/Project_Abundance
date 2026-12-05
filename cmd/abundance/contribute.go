@@ -69,6 +69,8 @@ func consentSet(out, errOut io.Writer, args []string) int {
 	openaiKeyEnv := fs.String("openai-key-env", "", "NAME of the environment variable holding the API key")
 	priceIn := fs.Float64("openai-price-in", 0, "USD per million input tokens")
 	priceOut := fs.Float64("openai-price-out", 0, "USD per million output tokens")
+	openaiKeyFile := fs.String("openai-key-file", "", "local file holding the API key (mode 0600, or a Windows ACL private to you)")
+	scope := registerScopeFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -115,9 +117,13 @@ func consentSet(out, errOut io.Writer, args []string) int {
 			c.Ollama.Model = *ollamaModel
 		}
 	}
-	if set["openai-url"] || set["openai-model"] || set["openai-key-env"] || set["openai-price-in"] || set["openai-price-out"] {
+	scope.apply(&c, set)
+	if set["openai-url"] || set["openai-model"] || set["openai-key-env"] || set["openai-key-file"] || set["openai-price-in"] || set["openai-price-out"] {
 		if c.OpenAI == nil {
 			c.OpenAI = &policy.OpenAIConfig{}
+		}
+		if set["openai-key-file"] {
+			c.OpenAI.APIKeyFile = *openaiKeyFile
 		}
 		if set["openai-url"] {
 			c.OpenAI.BaseURL = *openaiURL
@@ -187,7 +193,7 @@ func newContributeNode(ctx context.Context, dir, python, workerDir string) (*con
 	if workerDir != "" {
 		worker.Dir = workerDir
 	}
-	node := &contribute.Node{Index: index, Signer: id, DataDir: dir, Consent: c, Worker: worker}
+	node := &contribute.Node{Index: index, Signer: id, DataDir: dir, Consent: c, Worker: worker, OperatorID: c.OperatorID}
 	return node, func() { _ = index.Close() }, nil
 }
 
@@ -256,6 +262,9 @@ func contributeVerify(ctx context.Context, out, errOut io.Writer, args []string)
 		return fail(errOut, err)
 	}
 	defer closeFn()
+	if !node.Consent.PublishEvidence {
+		return fail(errOut, policy.ErrPublishEvidenceOff)
+	}
 	verdict, err := node.Verify(ctx, strings.TrimSpace(*resultID))
 	if err != nil {
 		return fail(errOut, err)
@@ -265,12 +274,97 @@ func contributeVerify(ctx context.Context, out, errOut io.Writer, args []string)
 }
 
 func printConsent(out io.Writer, c policy.Consent) {
+	fmt.Fprintf(out, "operator_id:          %s\n", orNone(c.OperatorID))
 	fmt.Fprintf(out, "contribution_enabled: %v\n", c.ContributionEnabled)
+	fmt.Fprintf(out, "external_model:       %v\n", c.ExternalModel)
 	fmt.Fprintf(out, "daily_api_usd:        %v\n", c.DailyAPIUSD)
+	fmt.Fprintf(out, "publish_evidence:     %v\n", c.PublishEvidence)
+	fmt.Fprintf(out, "relay:                %v (max %d kbps)\n", c.Relay, c.MaxRelayKbps)
+	fmt.Fprintf(out, "archive:              %v (max %d GB)\n", c.Archive, c.MaxArchiveGB)
 	fmt.Fprintf(out, "max_minutes:          %d\n", c.MaxMinutes)
+	fmt.Fprintf(out, "max_input_kb:         %d\n", c.MaxInputKB)
+	fmt.Fprintf(out, "max_output_kb:        %d\n", c.MaxOutputKB)
+	fmt.Fprintf(out, "max_memory_mb:        %d\n", c.MaxMemoryMB)
+	fmt.Fprintf(out, "max_disk_mb:          %d\n", c.MaxDiskMB)
 	fmt.Fprintf(out, "allowed_executors:    %s\n", joinOrNone(c.AllowedExecutors))
 	fmt.Fprintf(out, "allowed_adapters:     %s\n", joinOrNone(c.AllowedAdapters))
 	fmt.Fprintf(out, "approved_campaigns:   %s\n", joinOrNone(c.ApprovedCampaigns))
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
+}
+
+// scopeFlags are the per-role consent flags: publishing evidence, external
+// models, relay and archive roles, and the resource caps every run is checked against.
+type scopeFlags struct {
+	operatorID      *string
+	publishEvidence *bool
+	externalModel   *bool
+	relay           *bool
+	archive         *bool
+	maxRelayKbps    *int
+	maxArchiveGB    *int
+	maxInputKB      *int
+	maxOutputKB     *int
+	maxMemoryMB     *int
+	maxDiskMB       *int
+}
+
+func registerScopeFlags(fs *flag.FlagSet) scopeFlags {
+	return scopeFlags{
+		operatorID:      fs.String("operator-id", "", "operator label for verify.report independence (letters, digits, . _ : -)"),
+		publishEvidence: fs.Bool("publish-evidence", false, "allow `contribute verify` to publish a verify.report"),
+		externalModel:   fs.Bool("external-model", false, "allow a paid external model (needs --daily-api-usd above 0)"),
+		relay:           fs.Bool("relay", false, "consent to relay for other peers (opt-out by default)"),
+		archive:         fs.Bool("archive", false, "consent to archive artifacts for other peers (opt-out by default)"),
+		maxRelayKbps:    fs.Int("max-relay-kbps", 0, "relay bandwidth cap in kbps (0 = none)"),
+		maxArchiveGB:    fs.Int("max-archive-gb", 0, "archive storage cap in GB (0 = none)"),
+		maxInputKB:      fs.Int("max-input-kb", policy.DefaultMaxInputKB, "largest task input accepted, KiB"),
+		maxOutputKB:     fs.Int("max-output-kb", policy.DefaultMaxOutputKB, "largest worker result accepted, KiB"),
+		maxMemoryMB:     fs.Int("max-memory-mb", policy.DefaultMaxMemoryMB, "memory cap per run, MiB (validated; see V07-03 limitations)"),
+		maxDiskMB:       fs.Int("max-disk-mb", policy.DefaultMaxDiskMB, "scratch disk cap per run, MiB"),
+	}
+}
+
+// apply sets only the flags the user gave. A flag that is not given keeps its saved value.
+func (f scopeFlags) apply(c *policy.Consent, set map[string]bool) {
+	if set["operator-id"] {
+		c.OperatorID = *f.operatorID
+	}
+	if set["publish-evidence"] {
+		c.PublishEvidence = *f.publishEvidence
+	}
+	if set["external-model"] {
+		c.ExternalModel = *f.externalModel
+	}
+	if set["relay"] {
+		c.Relay = *f.relay
+	}
+	if set["archive"] {
+		c.Archive = *f.archive
+	}
+	if set["max-relay-kbps"] {
+		c.MaxRelayKbps = *f.maxRelayKbps
+	}
+	if set["max-archive-gb"] {
+		c.MaxArchiveGB = *f.maxArchiveGB
+	}
+	if set["max-input-kb"] {
+		c.MaxInputKB = *f.maxInputKB
+	}
+	if set["max-output-kb"] {
+		c.MaxOutputKB = *f.maxOutputKB
+	}
+	if set["max-memory-mb"] {
+		c.MaxMemoryMB = *f.maxMemoryMB
+	}
+	if set["max-disk-mb"] {
+		c.MaxDiskMB = *f.maxDiskMB
+	}
 }
 
 func splitList(s string) []string {

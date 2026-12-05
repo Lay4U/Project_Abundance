@@ -96,6 +96,9 @@ type Config struct {
 	// Log receives this node's transport decisions: a peer dialed, a frame
 	// refused, an announcement pulled. Nil means quiet.
 	Log *slog.Logger
+	// Telemetry receives per-stage connectivity records (AutoNAT, relay
+	// reservation, DCUtR, final connection type) as JSON lines. Nil turns it off.
+	Telemetry io.Writer
 }
 
 // Node is one abundance node on the libp2p transport: a host that serves the
@@ -119,6 +122,7 @@ type Node struct {
 	watch        time.Duration
 	retry        *retryTable
 	log          *slog.Logger
+	telemetry    *Telemetry
 
 	mu       sync.Mutex
 	closed   bool
@@ -189,7 +193,8 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 		local = al
 	}
 
-	h, err := newHost(id, addrs, cfg)
+	tel := NewTelemetry(cfg.Telemetry)
+	h, err := newHost(id, addrs, cfg, tel)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +221,7 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 		watch:        watch,
 		retry:        newRetryTable(cfg.ReconnectBase, cfg.ReconnectMax),
 		log:          log,
+		telemetry:    tel,
 		campaign:     map[string]*campaignWatch{},
 		reservations: map[peer.ID]relayReservation{},
 		ctx:          nodeCtx,
@@ -242,6 +248,7 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 			},
 		})
 	}
+	n.startTelemetry()
 	rel, err := startRelayService(n, cfg.Relay)
 	if err != nil {
 		cancel()

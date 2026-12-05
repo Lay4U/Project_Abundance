@@ -123,13 +123,16 @@ func (n *Node) reserveRelays(relays []peer.AddrInfo) {
 		}
 		if err := n.Connect(n.ctx, info); err != nil {
 			n.log.Debug("reaching a relay", "relay", shortID(info.ID.String()), "error", err)
+			n.telemetry.Record(StageEvent{Stage: StageRelayReservation, Result: "unreachable", Peer: info.ID.String(), Reason: err.Error()})
 			continue
 		}
 		res, err := client.Reserve(n.ctx, n.h, info)
 		if err != nil {
 			n.log.Debug("reserving a relay slot", "relay", shortID(info.ID.String()), "error", err)
+			n.telemetry.Record(StageEvent{Stage: StageRelayReservation, Result: "failed", Peer: info.ID.String(), Reason: err.Error()})
 			continue
 		}
+		n.telemetry.Record(StageEvent{Stage: StageRelayReservation, Result: "reserved", Peer: info.ID.String(), Reason: "expires " + res.Expiration.UTC().Format(time.RFC3339)})
 		n.mu.Lock()
 		n.reservations[info.ID] = relayReservation{relay: info, expires: res.Expiration}
 		n.mu.Unlock()

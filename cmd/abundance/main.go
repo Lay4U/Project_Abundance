@@ -101,8 +101,18 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return cmdExport(ctx, out, errOut, args[1:])
 	case "site":
 		return cmdSite(out, errOut, args[1:])
+	case "eval":
+		return cmdEval(out, errOut, args[1:])
 	case "api":
 		return cmdAPI(ctx, out, errOut, args[1:])
+	case "campaign":
+		return cmdCampaign(out, errOut, args[1:])
+	case "task":
+		return cmdTask(out, errOut, args[1:])
+	case "result":
+		return cmdResult(os.Stdin, out, errOut, args[1:])
+	case "verify":
+		return cmdVerify(ctx, out, errOut, args[1:])
 	case "-h", "--help", "help":
 		usage(out)
 		return 0
@@ -125,10 +135,19 @@ func usage(w io.Writer) {
   abundance consent set|show [--data-dir DIR] [--contribute|--no-contribute] [--daily-api-usd X]
                    [--max-minutes N] [--executors IDS] [--adapters NAMES]
                    [--approve-campaigns IDS] [--openai-url URL --openai-model M ...]
+                   [--operator-id ID] [--external-model] [--publish-evidence]
+                   [--relay] [--archive] [--max-input-kb N] [--max-output-kb N]
+                   [--max-memory-mb N] [--max-disk-mb N] [--openai-key-file PATH]
   abundance contribute start|stop|verify [--data-dir DIR] [--result EVENT_ID]
   abundance export <campaign> --format zip [--out PATH] [--data-dir DIR]
   abundance site build --bundle DIR|ZIP --out DIR
   abundance api serve [--data-dir DIR] [--listen 127.0.0.1:PORT]
+  abundance eval run --campaign DIR --submissions DIR --out DIR [--split dev|heldout]
+                   [--heldout-answers FILE]
+  abundance campaign inspect <campaign-dir|id>
+  abundance task export <task-id> --campaign DIR --out FILE
+  abundance result import --bundle FILE [--campaign DIR] [--data-dir DIR] [--yes]
+  abundance verify <result-id> [--data-dir DIR] [--python P] [--worker-dir D]
 
 init   create the node's key, index and peer list if they do not exist yet
 start  run the node: QUIC and TCP transports, GossipSub announcements,

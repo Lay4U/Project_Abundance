@@ -211,6 +211,10 @@ func TestEffectiveLimitsAreClampedByConsentNeverRaised(t *testing.T) {
 	c.AllowedAdapters = []string{AdapterNone, AdapterOpenAICompatible}
 	c.OpenAI = &OpenAIConfig{BaseURL: "https://api.example.com/v1", Model: "m", APIKeyEnv: "K"}
 	c.DailyAPIUSD = 0.20
+	if _, err := EffectiveLimits(c, pspec); !errors.Is(err, ErrExternalModelScope) {
+		t.Fatalf("paid without external_model scope: got %v", err)
+	}
+	c.ExternalModel = true
 	plim, err := EffectiveLimits(c, pspec)
 	if err != nil {
 		t.Fatalf("paid limits: %v", err)

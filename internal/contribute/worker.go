@@ -47,15 +47,29 @@ var (
 	ErrWorkerTimeout = errors.New("contribute: worker exceeded its runtime limit")
 	// ErrWorkerFailed means the worker could not start or exited without a result.
 	ErrWorkerFailed = errors.New("contribute: worker did not produce a result")
+	// ErrWorkerCancelled means the run was stopped by `contribute stop`, Ctrl+C or the session limit.
+	ErrWorkerCancelled = errors.New("contribute: worker was cancelled")
+	// ErrOutputTooLarge means the result file is larger than the consent output cap.
+	ErrOutputTooLarge = errors.New("contribute: worker result exceeds the output size limit")
 )
 
 // workerJob is one run: the dataset bytes, the config the worker reads, the only
 // extra environment variables it may see, and its wall-clock limit.
 type workerJob struct {
-	dataset []byte
-	config  map[string]any
-	env     map[string]string
-	timeout time.Duration
+	dataset        []byte
+	config         map[string]any
+	env            map[string]string
+	timeout        time.Duration
+	maxOutputBytes int64
+}
+
+// secrets lists every value this job holds that must not appear in output or errors.
+func (j workerJob) secrets() []string {
+	out := make([]string, 0, len(j.env))
+	for _, v := range j.env {
+		out = append(out, v)
+	}
+	return out
 }
 
 // costReport mirrors the worker's cost section (integer micro-USD).
@@ -111,17 +125,26 @@ func runWorker(ctx context.Context, cfg WorkerConfig, job workerJob) (WorkerResu
 		"--dataset", datasetPath, "--config", configPath, "--out", outPath)
 	cmd.Dir = cfg.Dir
 	cmd.Env = childEnv(job.env)
+	// The worker and every child it starts are one tree: a cancel must reach all of it.
+	setProcessGroup(cmd)
+	cmd.Cancel = func() error { return killTree(cmd) }
+	cmd.WaitDelay = killGrace
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
+	// The parent context is checked first: a stop or Ctrl+C also cancels the job context.
+	if ctx.Err() != nil {
+		return WorkerResult{}, nil, fmt.Errorf("%w: %v", ErrWorkerCancelled, ctx.Err())
+	}
 	if errors.Is(jobCtx.Err(), context.DeadlineExceeded) {
 		return WorkerResult{}, nil, fmt.Errorf("%w after %s", ErrWorkerTimeout, job.timeout)
 	}
-	if ctx.Err() != nil {
-		return WorkerResult{}, nil, ctx.Err()
-	}
 	if runErr != nil {
-		return WorkerResult{}, nil, fmt.Errorf("%w: %v: %s", ErrWorkerFailed, runErr, strings.TrimSpace(stderr.String()))
+		msg := scrubText(strings.TrimSpace(stderr.String()), job.secrets()...)
+		return WorkerResult{}, nil, fmt.Errorf("%w: %v: %s", ErrWorkerFailed, runErr, msg)
+	}
+	if info, err := os.Stat(outPath); err == nil && job.maxOutputBytes > 0 && info.Size() > job.maxOutputBytes {
+		return WorkerResult{}, nil, fmt.Errorf("%w: %d bytes, limit %d", ErrOutputTooLarge, info.Size(), job.maxOutputBytes)
 	}
 	raw, err := os.ReadFile(outPath)
 	if err != nil {

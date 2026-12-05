@@ -1,0 +1,51 @@
+{
+  "scenario": "n7-partition",
+  "steps": [
+    {
+      "at": "586ms",
+      "name": "chain converged before partition",
+      "detail": {
+        "events_each": 2
+      }
+    },
+    {
+      "at": "658ms",
+      "name": "each group adds a campaign while split",
+      "detail": {
+        "group_one_adds": "a",
+        "group_two_adds": "c"
+      }
+    },
+    {
+      "at": "1.023s",
+      "name": "groups converged internally",
+      "detail": {
+        "b": 4,
+        "d": 4
+      }
+    },
+    {
+      "at": "1.477s",
+      "name": "rejoined",
+      "detail": {
+        "first_pull_ms": 54,
+        "since_partition_ms": 873
+      }
+    },
+    {
+      "at": "1.527s",
+      "name": "union converged",
+      "detail": {
+        "events": 6,
+        "ids": [
+          "sha256:039af8d255ba7e44c97d56cf741b0ef4939f38a252449f3aa113ba7108399018",
+          "sha256:1aeaec8a716879b6a630dacfb40bb604f4cf6d8d9ad12c7ca564bcc2c2bc372b",
+          "sha256:360930e5be4ca7515ccc80435c05f089a10876cc6f854edbac277e2b48a62359",
+          "sha256:6adcb97a22a5241525f97f6cbcf18ee84c4da69a0ebb469a20b2e67ecf298692",
+          "sha256:834b2238a0af1b0009af20a84aed63b9c91ee42749e63a0d554cf4d596b2d090",
+          "sha256:ceb9962ab944b9679230ed3a928d5f59e2b42d3ea440077947a73f11c7d24af3"
+        ]
+      }
+    }
+  ]
+}

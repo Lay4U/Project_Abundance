@@ -18,7 +18,7 @@ Korean docs: [DEVELOPMENT](docs/ko/DEVELOPMENT.md) · [ASI](docs/ko/ASI.md) · [
 **Human mission:** Universal freedom from compulsory labor, practical post-scarcity, and ultimately a society in which money is no longer necessary to secure a good life.  
 **Design:** Volunteer AI research, peer-to-peer infrastructure, open evidence, and no mandatory founder spending.
 
-[Development specification](DEVELOPMENT.md) · [Prior art and architectural decisions](RESEARCH.md) · [Agent participation draft](JOIN.md) · [Evidence and sources](EVIDENCE.md)
+[Development specification](DEVELOPMENT.md) · [Prior art and architectural decisions](RESEARCH.md) · [Agent participation draft](JOIN.md) · [Evidence and sources](EVIDENCE.md) · [Security policy](SECURITY.md) · [Operator onboarding (draft)](docs/OPERATOR_ONBOARDING.md)
 
 ## Our technical goal: collective intelligence toward ASI
 

@@ -110,9 +110,7 @@ func newFlow(t *testing.T) flow {
 	events = append(events, manifest)
 
 	create := func(a author, taskID string, unix int64) *protocol.Event {
-		e := a.event(t, protocol.KindTaskCreate, campaignID, taskID, []string{manifest.EventID}, unix, map[string]any{
-			"step": "run the fixed benchmark",
-		})
+		e := a.event(t, protocol.KindTaskCreate, campaignID, taskID, []string{manifest.EventID}, unix, createPayload("run the fixed benchmark"))
 		events = append(events, e)
 		return e
 	}
@@ -129,13 +127,11 @@ func newFlow(t *testing.T) flow {
 		"artifact_sha256": store.Hash([]byte("reproduction output")),
 		"runtime_seconds": 41,
 	})
-	reproReport := carol.event(t, protocol.KindVerifyReport, campaignID, taskRepro, []string{reproSubmit.EventID}, 1700000004, map[string]any{
-		"verdict":                       "reproduced",
-		"min_independent_reproductions": 2,
-	})
-	reproReport2 := dave.event(t, protocol.KindVerifyReport, campaignID, taskRepro, []string{reproSubmit.EventID}, 1700000005, map[string]any{
-		"verdict": "independently_reproduced",
-	})
+	reproPayload := evidencePayload("reproduced", store.Hash([]byte("reproduction output")), "op-carol")
+	reproPayload["min_independent_reproductions"] = 2
+	reproReport := carol.event(t, protocol.KindVerifyReport, campaignID, taskRepro, []string{reproSubmit.EventID}, 1700000004, reproPayload)
+	reproReport2 := dave.event(t, protocol.KindVerifyReport, campaignID, taskRepro, []string{reproSubmit.EventID}, 1700000005,
+		evidencePayload("independently_reproduced", store.Hash([]byte("reproduction output")), "op-dave"))
 	events = append(events, reproClaim, reproSubmit, reproReport, reproReport2)
 
 	// A task whose only result reports a failure.
@@ -160,7 +156,10 @@ func newFlow(t *testing.T) flow {
 	// A retracted task: the retraction outranks its reproduction evidence.
 	retractTask := create(alice, taskRetract, 1700000013)
 	retractClaim := bob.event(t, protocol.KindTaskClaim, campaignID, taskRetract, []string{retractTask.EventID}, 1700000014, map[string]any{"worker_key": bob.key})
-	retractSubmit := bob.event(t, protocol.KindResultSubmitted, campaignID, taskRetract, []string{retractClaim.EventID}, 1700000015, map[string]any{"status": "succeeded"})
+	retractSubmit := bob.event(t, protocol.KindResultSubmitted, campaignID, taskRetract, []string{retractClaim.EventID}, 1700000015, map[string]any{
+		"status":          "succeeded",
+		"artifact_sha256": store.Hash([]byte("output to block")),
+	})
 	retractReport := carol.event(t, protocol.KindVerifyReport, campaignID, taskRetract, []string{retractSubmit.EventID}, 1700000016, map[string]any{"verdict": "reproduced"})
 	retract := alice.event(t, protocol.KindArtifactRetracted, campaignID, taskRetract, []string{retractSubmit.EventID}, 1700000017, map[string]any{
 		"reason":          "artifact contained a non-sensitive error",
@@ -216,17 +215,23 @@ func task(t *testing.T, v *View, id string) Task {
 
 // TestDeriveFollowsTheDocumentedChain feeds the §6.3 chain one event at a time
 // and asserts the state the view reports after each step, in both the
-// policy-approved and the policy-unapproved case.
+// policy-approved and the policy-unapproved case. A single independent report
+// only scores the result; the default policy needs two operators to reproduce it.
 func TestDeriveFollowsTheDocumentedChain(t *testing.T) {
 	campaignID := refOf("campaign-chain")
+	chainOutput := store.Hash([]byte("chain output"))
 
 	manifest := alice.event(t, protocol.KindCampaignCreate, campaignID, "", nil, 1700001000, map[string]any{"title": "chain"})
-	create := alice.event(t, protocol.KindTaskCreate, campaignID, refOf("task-chain"), []string{manifest.EventID}, 1700001001, map[string]any{"step": "run"})
+	create := alice.event(t, protocol.KindTaskCreate, campaignID, refOf("task-chain"), []string{manifest.EventID}, 1700001001, createPayload("run"))
 	claim := bob.event(t, protocol.KindTaskClaim, campaignID, refOf("task-chain"), []string{create.EventID}, 1700001002, map[string]any{"worker_key": bob.key})
-	submit := bob.event(t, protocol.KindResultSubmitted, campaignID, refOf("task-chain"), []string{claim.EventID}, 1700001003, map[string]any{"status": "succeeded"})
-	report := carol.event(t, protocol.KindVerifyReport, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001004, map[string]any{"verdict": "reproduced"})
-	retract := alice.event(t, protocol.KindArtifactRetracted, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001005, map[string]any{"reason": "policy_violation"})
-	prefixes := []*protocol.Event{manifest, create, claim, submit, report, retract}
+	submit := bob.event(t, protocol.KindResultSubmitted, campaignID, refOf("task-chain"), []string{claim.EventID}, 1700001003, map[string]any{
+		"status":          "succeeded",
+		"artifact_sha256": chainOutput,
+	})
+	report := carol.event(t, protocol.KindVerifyReport, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001004, evidencePayload("reproduced", chainOutput, "op-carol"))
+	report2 := dave.event(t, protocol.KindVerifyReport, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001005, evidencePayload("reproduced", chainOutput, "op-dave"))
+	retract := alice.event(t, protocol.KindArtifactRetracted, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001006, map[string]any{"reason": "policy_violation"})
+	prefixes := []*protocol.Event{manifest, create, claim, submit, report, report2, retract}
 
 	cases := []struct {
 		name    string
@@ -242,9 +247,10 @@ func TestDeriveFollowsTheDocumentedChain(t *testing.T) {
 		{"a claim on an unapproved campaign is still CLAIMED", 3, false, StateClaimed},
 		{"a submitted result is SUBMITTED", 4, true, StateSubmitted},
 		{"a submitted result is SUBMITTED without a policy decision", 4, false, StateSubmitted},
-		{"an independent report is REPRODUCED", 5, true, StateReproduced},
-		{"a retraction outranks the reproduction evidence", 6, true, StateRetracted},
-		{"a retraction outranks everything without a policy decision too", 6, false, StateRetracted},
+		{"one independent report only scores the result, so SUBMITTED", 5, true, StateSubmitted},
+		{"two independent operators reproduce the result", 6, true, StateReproduced},
+		{"a retraction outranks the reproduction evidence", 7, true, StateRetracted},
+		{"a retraction outranks everything without a policy decision too", 7, false, StateRetracted},
 	}
 
 	for _, tc := range cases {
@@ -741,8 +747,10 @@ func TestTaskWithoutTaskCreateIsReportedNotInvented(t *testing.T) {
 	if repro.CreatedAt != "" {
 		t.Errorf("created_at = %q without a task.create event, want empty", repro.CreatedAt)
 	}
-	if repro.State != StateReproduced {
-		t.Errorf("state = %s, want REPRODUCED from the claim/result/report evidence alone", repro.State)
+	// Without task.create the verify.report digests cannot be checked, so the
+	// reports stay visible but count for nothing: the result is evidence_incomplete.
+	if repro.State != StateSubmitted || repro.Results[0].Verification != VerificationEvidenceIncomplete {
+		t.Errorf("state = %s / %s, want SUBMITTED / evidence_incomplete without task.create", repro.State, repro.Results[0].Verification)
 	}
 
 	// A claim whose task.create nobody has sent still reports CLAIMED, and is

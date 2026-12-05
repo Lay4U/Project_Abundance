@@ -156,6 +156,11 @@ type Options struct {
 	// NetworkID is the network namespace the view is for; empty means
 	// protocol.DefaultNetworkID.
 	NetworkID string
+
+	// MinIndependentReproductions is the campaign policy threshold: how many
+	// distinct operators must each have a confirmed-independent reproduction. Zero
+	// means DefaultMinIndependentReproductions.
+	MinIndependentReproductions int
 }
 
 // Claim is one retained task.claim event.
@@ -180,13 +185,32 @@ type Result struct {
 	Status         string   `json:"status"`
 	ClaimEventID   string   `json:"claim_event_id,omitempty"`
 	ArtifactHashes []string `json:"artifact_hashes,omitempty"`
+	// Verification is the result-level state (see VerificationState).
+	Verification VerificationState `json:"verification"`
+	// Operators lists the distinct operator_id labels whose reproduction counted.
+	Operators []string `json:"confirmed_operators,omitempty"`
 }
 
-// Report is one retained verify.report event.
+// Report is one retained verify.report event. Fields after Verdict are
+// optional in the payload: a report written before the V07-02 evidence fields
+// keeps its verdict but is never counted as independent evidence.
 type Report struct {
 	EventID   string `json:"event_id"`
 	AuthorKey string `json:"author_key"`
 	Verdict   string `json:"verdict"`
+	// ResultEventID is the result this report verifies (its sole parent). Empty
+	// when the report does not name exactly one result.
+	ResultEventID        string `json:"result_event_id,omitempty"`
+	ResultHash           string `json:"result_hash,omitempty"`
+	InputDigest          string `json:"input_digest,omitempty"`
+	EvaluatorDigest      string `json:"evaluator_digest,omitempty"`
+	PolicyVersion        string `json:"verification_policy_version,omitempty"`
+	OperatorID           string `json:"operator_id,omitempty"`
+	IndependenceEvidence string `json:"independence_evidence,omitempty"`
+	ConflictOfInterest   string `json:"conflict_of_interest,omitempty"`
+	// Exclusion says why this report does not count toward acceptance; empty
+	// when it counted. The report itself is always kept.
+	Exclusion string `json:"exclusion,omitempty"`
 }
 
 // Retraction is one retained artifact.retracted event.
@@ -221,18 +245,29 @@ type Task struct {
 	// exists for the task. §6.3 forbids hiding that: it is either independent
 	// reproduction evidence or a duplicate.
 	DuplicateExecution bool `json:"duplicate_execution"`
-	// IndependentReproductions counts distinct author keys whose report
-	// reproduces the task. §7 warns that the number of keys alone does not prove
-	// independence, so this is a count, not a claim of independence.
+	// IndependentReproductions counts distinct confirmed-independent operators
+	// (operator_id labels, never signing keys) whose reproduction counted. Keys
+	// that share an operator_id count once. Unconfirmed reproductions are not counted.
 	IndependentReproductions int `json:"independent_reproductions"`
 	// ReproductionThreshold is the highest min_independent_reproductions a report
-	// asked for, 0 when no report named one. Reach of
-	// IndependentReproductions >= ReproductionThreshold is reported by
-	// ReproductionGoalMet.
+	// asked for. It is informational: the acceptance threshold is the campaign
+	// policy (Options.MinIndependentReproductions).
 	ReproductionThreshold int `json:"reproduction_threshold,omitempty"`
-	// ReproductionGoalMet is true only when a threshold was named and distinct
-	// reproducing authors reached it.
+	// ReproductionGoalMet is true when IndependentReproductions reaches the
+	// campaign policy threshold.
 	ReproductionGoalMet bool `json:"reproduction_goal_met"`
+
+	// InputDigest and EvaluatorDigest are the expectations from task.create that
+	// every verify.report is checked against. Empty when task.create lacks them.
+	InputDigest     string `json:"input_digest,omitempty"`
+	EvaluatorDigest string `json:"evaluator_digest,omitempty"`
+
+	// unattributedDispute is set when a dispute names no result of this task; a
+	// dispute always makes the task visible as DISPUTED.
+	unattributedDispute bool
+	// createAmbiguous is set when two task.create events disagree on the
+	// expectations; both are then dropped so no report can be checked against them.
+	createAmbiguous bool
 }
 
 // Campaign is the derived view of one campaign manifest event.
@@ -261,6 +296,8 @@ type ViewStats struct {
 	Reports    int            `json:"reports"`
 	Retracted  int            `json:"retracted"`
 	Duplicated int            `json:"duplicate_execution"`
+	// Accepted counts results whose verification is reproduced under the policy.
+	Accepted int `json:"accepted_results"`
 	// MissingTaskCreate lists tasks the view has evidence for whose task.create
 	// event this node does not hold yet.
 	MissingTaskCreate []string `json:"missing_task_create,omitempty"`
@@ -347,6 +384,7 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 			view.Campaign = Campaign{CampaignID: campaignID, EventID: id, State: StateProposed}
 		case protocol.KindTaskCreate:
 			t := taskOf(e.TaskID)
+			setExpectations(t, e)
 			t.HasTaskCreate = true
 			t.CreatedAt = e.CreatedAt
 		case protocol.KindTaskClaim:
@@ -372,9 +410,17 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 		case protocol.KindVerifyReport:
 			t := taskOf(e.TaskID)
 			rep := Report{
-				EventID:   id,
-				AuthorKey: e.AuthorKey,
-				Verdict:   normalize(stringAt(e.Payload, "verdict"), reproducedVerdicts, disputedVerdicts, VerdictReproduced, VerdictDisputed, VerdictUnknown),
+				EventID:              id,
+				AuthorKey:            e.AuthorKey,
+				Verdict:              normalize(stringAt(e.Payload, "verdict"), reproducedVerdicts, disputedVerdicts, VerdictReproduced, VerdictDisputed, VerdictUnknown),
+				ResultEventID:        soleParent(e.Parents),
+				ResultHash:           digestAt(e.Payload, "artifact_manifest"),
+				InputDigest:          digestAt(e.Payload, "input_sha256"),
+				EvaluatorDigest:      digestAt(e.Payload, "evaluator_sha256"),
+				PolicyVersion:        stringAt(e.Payload, "verification_policy_version"),
+				OperatorID:           stringAt(e.Payload, "operator_id"),
+				IndependenceEvidence: stringAt(e.Payload, "independence_evidence"),
+				ConflictOfInterest:   stringAt(e.Payload, "conflict_of_interest"),
 			}
 			t.Reports = append(t.Reports, rep)
 			if n := intAt(e.Payload, "min_independent_reproductions"); n > t.ReproductionThreshold {
@@ -403,23 +449,20 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 
 	published := view.Campaign.Approved
 
+	minimum := opts.MinIndependentReproductions
+	if minimum <= 0 {
+		minimum = DefaultMinIndependentReproductions
+	}
 	for _, t := range tasks {
-		t.State = resolve(t, published, opts)
 		t.Claims = sortClaims(t.Claims)
 		t.Results = sortResults(t.Results)
 		t.Reports = sortReports(t.Reports)
 		t.Retracted = sortRetractions(t.Retracted)
+		assessResults(t, minimum)
+		t.State = resolve(t, published, opts)
 		t.ClaimAuthors = distinctAuthors(t.Claims)
 		t.DuplicateExecution = t.ClaimAuthors > 1 || len(t.Results) > 1
-
-		authors := map[string]bool{}
-		for _, r := range t.Reports {
-			if r.Verdict == VerdictReproduced {
-				authors[r.AuthorKey] = true
-			}
-		}
-		t.IndependentReproductions = len(authors)
-		t.ReproductionGoalMet = t.ReproductionThreshold > 0 && t.IndependentReproductions >= t.ReproductionThreshold
+		t.ReproductionGoalMet = t.IndependentReproductions >= minimum
 	}
 
 	// Task order is by task id, so the view is a function of the event set.
@@ -436,6 +479,7 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 		view.Stats.ByState[string(t.State)]++
 		view.Stats.Claims += len(t.Claims)
 		view.Stats.Results += len(t.Results)
+		view.Stats.Accepted += acceptedResults(t)
 		view.Stats.Reports += len(t.Reports)
 		view.Stats.Retracted += len(t.Retracted)
 		if t.DuplicateExecution {
@@ -450,19 +494,18 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 
 // resolve computes a task's state from the whole event evidence set, in fixed
 // precedence order. No part of it depends on which event was seen first.
+// Result-level verification (assessResults) decides retraction, dispute and
+// reproduction; a result that is only scored or unconfirmed leaves the task
+// SUBMITTED, with the reason visible on the result.
 func resolve(t *Task, policyApproved bool, opts Options) TaskState {
-	if len(t.Retracted) > 0 {
+	if anyResult(t, VerificationRetracted) || (len(t.Results) == 0 && len(t.Retracted) > 0) {
 		return StateRetracted
 	}
-	for _, r := range t.Reports {
-		if r.Verdict == VerdictDisputed {
-			return StateDisputed
-		}
+	if t.unattributedDispute || anyResult(t, VerificationDisputed) {
+		return StateDisputed
 	}
-	for _, r := range t.Reports {
-		if r.Verdict == VerdictReproduced {
-			return StateReproduced
-		}
+	if anyResult(t, VerificationReproduced) {
+		return StateReproduced
 	}
 	if len(t.Results) > 0 {
 		sawFailed := false
@@ -607,7 +650,10 @@ func claimMaps(cs []Claim) []any {
 func resultMaps(rs []Result) []any {
 	out := make([]any, 0, len(rs))
 	for _, r := range rs {
-		m := map[string]any{"event_id": r.EventID, "author_key": r.AuthorKey, "status": r.Status}
+		m := map[string]any{"event_id": r.EventID, "author_key": r.AuthorKey, "status": r.Status, "verification": string(r.Verification)}
+		if len(r.Operators) > 0 {
+			m["confirmed_operators"] = stringsToAny(r.Operators)
+		}
 		if r.ClaimEventID != "" {
 			m["claim_event_id"] = r.ClaimEventID
 		}
@@ -622,9 +668,55 @@ func resultMaps(rs []Result) []any {
 func reportMaps(rs []Report) []any {
 	out := make([]any, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, map[string]any{"event_id": r.EventID, "author_key": r.AuthorKey, "verdict": r.Verdict})
+		m := map[string]any{"event_id": r.EventID, "author_key": r.AuthorKey, "verdict": r.Verdict}
+		for k, v := range map[string]string{
+			"result_event_id":             r.ResultEventID,
+			"result_hash":                 r.ResultHash,
+			"input_digest":                r.InputDigest,
+			"evaluator_digest":            r.EvaluatorDigest,
+			"verification_policy_version": r.PolicyVersion,
+			"operator_id":                 r.OperatorID,
+			"independence_evidence":       r.IndependenceEvidence,
+			"conflict_of_interest":        r.ConflictOfInterest,
+			"exclusion":                   r.Exclusion,
+		} {
+			if v != "" {
+				m[k] = v
+			}
+		}
+		out = append(out, m)
 	}
 	return out
+}
+
+// setExpectations records the input and evaluator digests a task.create names.
+// Two task.create events that disagree make the expectations ambiguous, so both
+// are dropped; the result is the same whichever arrives first.
+func setExpectations(t *Task, e *protocol.Event) {
+	if t.createAmbiguous {
+		return
+	}
+	hashes := artifactHashes(e.Payload)
+	input := ""
+	if len(hashes) == 1 {
+		input = hashes[0]
+	}
+	evaluator := digestAt(e.Payload, "executor_sha256")
+	if t.HasTaskCreate && (t.InputDigest != input || t.EvaluatorDigest != evaluator) {
+		t.InputDigest, t.EvaluatorDigest = "", ""
+		t.createAmbiguous = true
+		return
+	}
+	t.InputDigest, t.EvaluatorDigest = input, evaluator
+}
+
+func anyResult(t *Task, want VerificationState) bool {
+	for _, r := range t.Results {
+		if r.Verification == want {
+			return true
+		}
+	}
+	return false
 }
 
 func retractionMaps(rs []Retraction) []any {
@@ -655,6 +747,7 @@ func statsMap(s ViewStats) map[string]any {
 		"reports":             s.Reports,
 		"retracted":           s.Retracted,
 		"duplicate_execution": s.Duplicated,
+		"accepted_results":    s.Accepted,
 	}
 	if len(s.MissingTaskCreate) > 0 {
 		m["missing_task_create"] = stringsToAny(s.MissingTaskCreate)

@@ -1,0 +1,13 @@
+# Weekly update proposals only. Nothing here enables auto-merge; a maintainer
+# reviews and merges each pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly

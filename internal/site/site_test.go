@@ -24,6 +24,13 @@ var campaignID = protocol.Ref(store.Hash([]byte("camp-1")))
 // rendering test can check escaping. It returns the bundle directory.
 func makeBundle(t *testing.T, title string) string {
 	t.Helper()
+	return makeBundleWith(t, title, nil)
+}
+
+// makeBundleWith is makeBundle plus artifacts: each payload is stored in the
+// local CAS and referenced by the campaign event, so the export carries it.
+func makeBundleWith(t *testing.T, title string, payloads [][]byte) string {
+	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
 	cas, err := store.NewCAS(filepath.Join(dir, "cas"))
@@ -36,12 +43,24 @@ func makeBundle(t *testing.T, title string) string {
 	}
 	t.Cleanup(func() { _ = ix.Close() })
 	_, priv, _ := testkeys.Deterministic(7)
+	hashes := make([]string, 0, len(payloads))
+	for _, data := range payloads {
+		h, err := cas.Put(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hashes = append(hashes, h)
+	}
+	payload := map[string]any{"title": title}
+	if len(hashes) > 0 {
+		payload["artifact_hashes"] = hashes
+	}
 	e := &protocol.Event{
 		Kind:       protocol.KindCampaignCreate,
 		NetworkID:  protocol.DefaultNetworkID,
 		CampaignID: campaignID,
 		CreatedAt:  protocol.Timestamp(time.Unix(1_700_000_000, 0).UTC()),
-		Payload:    map[string]any{"title": title},
+		Payload:    payload,
 	}
 	signed, err := protocol.Sign(e, priv)
 	if err != nil {

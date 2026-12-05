@@ -1,0 +1,16 @@
+{
+  "campaign_id": "collective-eval-v1",
+  "canary": "ABUNDANCE-EVAL-CANARY collective-eval-v1 3f9c2a7e-61d4-4b8a-9d0e-5c1a7f2b8e44 do-not-train-or-submit",
+  "files": {
+    "LICENSE": "sha256:a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
+    "PROVENANCE.json": "sha256:7270b010d81cda948c2742bb6ffcbda59c50f022c70e2f1ae62ff3239ae883b3",
+    "dev/answers.jsonl": "sha256:7a73e078ba78ee7e73ed018d03aeeac158bbcb72c07cb4093edeebf30f3d3dd2",
+    "dev/tasks.jsonl": "sha256:5ff60a3ce446a6e6538825f8b4192a5abad773d95fe084b0d1ae2902d20e12ef",
+    "heldout/tasks.jsonl": "sha256:2818241133b03b4437e9e6680c01586bb99b519299121694979b7a008ed08624",
+    "heldout_answers.sha256": "sha256:8098a63096f83c8cd60f27c4d2b918e4e6b9ffad93463ddf01f85a73ce0d06b3",
+    "preregistration.json": "sha256:c129671ce1bbf9bf5e0d5591d1bf4048462e0517d866d41d826ab5e9ee12b111"
+  },
+  "license": "CC0-1.0",
+  "schema": "abundance-eval-manifest/1",
+  "synthetic": true
+}

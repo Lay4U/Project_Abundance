@@ -140,13 +140,18 @@ func resultPayloadOf(t *testing.T, n *Node, campaignID, taskID string) *protocol
 }
 
 // TestThreeNodesRunVerifyAndExport is the P2 end-to-end path: campaign, task, claim,
-// deterministic worker run at zero cost, result, independent verification by a second
-// node, sync between all three, and an export that a fresh node imports and reads back.
+// deterministic worker run at zero cost, result, independent verification by two
+// operators, sync between all of them, and an export that a fresh node imports and
+// reads back. One independent verifier only scores the result; the default policy
+// needs two operators before the result is REPRODUCED.
 func TestThreeNodesRunVerifyAndExport(t *testing.T) {
 	ctx := context.Background()
 	author := newTestNode(t)
 	worker := newTestNode(t)
-	verifier := newTestNode(t)
+	verifierB := newTestNode(t)
+	verifierC := newTestNode(t)
+	verifierB.OperatorID = "operator-b"
+	verifierC.OperatorID = "operator-c"
 
 	cid, tid := publishFixture(t, author, policy.AdapterNone, 0)
 	syncFrom(t, worker, author)
@@ -171,20 +176,32 @@ func TestThreeNodesRunVerifyAndExport(t *testing.T) {
 		t.Fatalf("result payload = %v", result.Payload)
 	}
 
-	// The verifier gets the claim, result and artifacts from the worker only, then re-runs.
-	syncFrom(t, verifier, worker)
-	optIn(verifier, cid)
-	verdict, err := verifier.Verify(ctx, result.EventID)
+	// The first verifier gets the claim, result and artifacts from the worker only.
+	syncFrom(t, verifierB, worker)
+	optIn(verifierB, cid)
+	verdict, err := verifierB.Verify(ctx, result.EventID)
 	if err != nil {
-		t.Fatalf("Verify: %v", err)
+		t.Fatalf("Verify by operator-b: %v", err)
 	}
 	if verdict != "reproduced" {
 		t.Fatalf("verdict = %q, want reproduced", verdict)
 	}
+	syncFrom(t, worker, verifierB)
+	if got := stateOf(t, worker, cid, tid); got != state.StateSubmitted {
+		t.Fatalf("one independent verifier: worker state = %s, want SUBMITTED (scored, below policy)", got)
+	}
 
-	// Verdicts travel back to the worker, and to the author through the verifier.
-	syncFrom(t, worker, verifier)
-	syncFrom(t, author, verifier)
+	// The second operator reproduces independently and the policy threshold is met.
+	syncFrom(t, verifierC, worker)
+	optIn(verifierC, cid)
+	if _, err := verifierC.Verify(ctx, result.EventID); err != nil {
+		t.Fatalf("Verify by operator-c: %v", err)
+	}
+
+	// Verdicts travel back to the worker, and to the author through the verifiers.
+	syncFrom(t, worker, verifierC)
+	syncFrom(t, author, verifierC)
+	syncFrom(t, verifierB, verifierC)
 	if got := stateOf(t, worker, cid, tid); got != state.StateReproduced {
 		t.Fatalf("worker state after verify = %s, want REPRODUCED", got)
 	}
@@ -192,9 +209,9 @@ func TestThreeNodesRunVerifyAndExport(t *testing.T) {
 		t.Fatalf("author state after verify = %s, want REPRODUCED", got)
 	}
 
-	// Export from the verifier, import on a fresh node, and check the claim survived.
+	// Export from a verifier, import on a fresh node, and check the verdicts survived.
 	bundle := t.TempDir()
-	if _, err := export.Export(ctx, verifier.Index, bundle, cid); err != nil {
+	if _, err := export.Export(ctx, verifierB.Index, bundle, cid); err != nil {
 		t.Fatalf("Export: %v", err)
 	}
 	if _, err := export.Check(bundle); err != nil {
@@ -341,6 +358,7 @@ func TestPaidRunStopsAtTheDailyBudgetAndNeverPublishesTheKey(t *testing.T) {
 	syncFrom(t, worker, author)
 	optIn(worker, cid)
 	worker.Consent.AllowedAdapters = []string{policy.AdapterNone, policy.AdapterOpenAICompatible}
+	worker.Consent.ExternalModel = true
 	worker.Consent.DailyAPIUSD = 0.00025 // 250 micro-USD per UTC day
 	worker.Consent.OpenAI = &policy.OpenAIConfig{
 		BaseURL:            provider.URL,
@@ -393,7 +411,7 @@ func TestStopRequestIsWrittenReadAndCleared(t *testing.T) {
 	if !stopRequested(dir) {
 		t.Fatal("stop request not visible")
 	}
-	if err := clearStop(dir); err != nil {
+	if err := consumeStop(dir); err != nil {
 		t.Fatal(err)
 	}
 	if stopRequested(dir) {

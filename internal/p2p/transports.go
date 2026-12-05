@@ -12,6 +12,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/host/resource-manager"
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
+	"github.com/libp2p/go-libp2p/p2p/protocol/holepunch"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	quictransport "github.com/libp2p/go-libp2p/p2p/transport/quic"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
@@ -24,7 +25,7 @@ import (
 // the NAT-traversal pieces of §4.2: a Circuit Relay v2 client (dialling and
 // holding reservations through relays), DCUtR hole punching, and AutoNAT. The
 // relay service is not set here; Node starts it only when asked.
-func newHost(id *Identity, addrs []ma.Multiaddr, cfg Config) (host.Host, error) {
+func newHost(id *Identity, addrs []ma.Multiaddr, cfg Config, tel *Telemetry) (host.Host, error) {
 	mgr, err := connmgr.NewConnManager(1, 24, connmgr.WithGracePeriod(time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("p2p: connection manager: %w", err)
@@ -42,7 +43,7 @@ func newHost(id *Identity, addrs []ma.Multiaddr, cfg Config) (host.Host, error) 
 		libp2p.ConnectionManager(mgr),
 		libp2p.ResourceManager(mgrLimits),
 		libp2p.EnableRelay(),
-		libp2p.EnableHolePunching(),
+		libp2p.EnableHolePunching(holepunch.WithTracer(holePunchTracer{t: tel})),
 	}
 	if cfg.Relay.Service {
 		// A relay serves AutoNAT dial-backs so that peers behind NAT can learn

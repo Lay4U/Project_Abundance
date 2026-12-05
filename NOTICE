@@ -11,5 +11,13 @@ Third-party software
 --------------------
 Go dependencies are listed with exact versions and checksums in go.mod and go.sum.
 Each dependency remains under its own license, which is held in its module
-source; no third-party source code is copied into this repository.
+source.
 Python code uses only the standard library; pytest is needed for tests only.
+
+Vendored test data
+------------------
+protocol/testvectors/jcs/input/ and protocol/testvectors/jcs/output/ are copied
+unmodified from the json-canonicalization test data by Anders Rundgren
+(https://github.com/cyberphone/json-canonicalization, commit recorded in
+protocol/testvectors/jcs/UPSTREAM_COMMIT.txt). Licensed under the Apache License,
+Version 2.0; the full license text is in protocol/testvectors/jcs/LICENSE.

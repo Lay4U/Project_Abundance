@@ -33,6 +33,55 @@ class AdapterTimeout(AdapterError):
     code = "TIMEOUT"
 
 
+# Version of the result fields added by result_contract(). A reader checks it
+# before trusting the contract fields; a change to their meaning bumps it.
+OUTPUT_SCHEMA_VERSION = 1
+
+# Closed set of failure causes a result can carry. Every result has exactly one.
+FAILURE_CAUSES = ("none", "timeout", "budget_exceeded", "provider_error", "outbound_blocked")
+
+_CAUSE_BY_CODE = {
+    None: "none",
+    "TIMEOUT": "timeout",
+    "BUDGET_EXCEEDED": "budget_exceeded",
+    "PROVIDER_ERROR": "provider_error",
+    "OUTBOUND_BLOCKED": "outbound_blocked",
+}
+
+
+def result_contract(
+    adapter: Any,
+    *,
+    timeout_s: float,
+    budget_micros: int,
+    failure_code: str | None,
+    spent_micros_this_run: int,
+    unknown_micros_this_run: int,
+    reserved_micros_open: int,
+) -> dict[str, Any]:
+    """The fields every adapter result records, whatever the adapter.
+
+    observed_cost_micros is an integer only when every cost of the run is known.
+    Any unknown or still-open reservation makes it null: an unknown cost is
+    never written as 0. A run that made no paid call has a known cost of 0.
+    provider_version is null because no adapter queries a provider version.
+    """
+    known = unknown_micros_this_run == 0 and reserved_micros_open == 0
+    return {
+        "model_id": adapter.model_id,
+        "provider": adapter.provider,
+        "provider_version": None,
+        "timeout_s": timeout_s,
+        "limits": {
+            "budget_micros": budget_micros,
+            "max_output_tokens": adapter.max_output_tokens,
+        },
+        "observed_cost_micros": spent_micros_this_run if known else None,
+        "output_schema_version": OUTPUT_SCHEMA_VERSION,
+        "failure_cause": _CAUSE_BY_CODE[failure_code],
+    }
+
+
 def prompt_for(question: str) -> str:
     return f"Answer with a short answer only.\nQuestion: {question}\nAnswer:"
 
@@ -71,6 +120,9 @@ class NoneAdapter:
     """Deterministic baseline: answers with the last word of the question. No model, no network, cost 0."""
 
     name = "none"
+    provider = "builtin"
+    model_id = "none"
+    max_output_tokens = None
 
     def predict(self, item: dict[str, str], budget: Budget) -> str:
         words = item["question"].rstrip("?.!").split()
@@ -81,6 +133,7 @@ class OllamaAdapter:
     """A local Ollama server. Loopback only, so no prompt leaves the machine. Cost 0 by definition here."""
 
     name = "ollama"
+    provider = "ollama"
 
     def __init__(self, base_url: str, model: str, timeout_s: float, max_output_tokens: int) -> None:
         parts = urlsplit(base_url)
@@ -88,6 +141,7 @@ class OllamaAdapter:
             raise ValueError("the ollama adapter accepts only http://127.0.0.1 or localhost URLs")
         self.base_url = base_url.rstrip("/")
         self.model = model
+        self.model_id = model
         self.timeout_s = timeout_s
         self.max_output_tokens = max_output_tokens
 
@@ -114,6 +168,7 @@ class OpenAICompatibleAdapter:
     """
 
     name = "openai-compatible"
+    provider = "openai-compatible"
 
     def __init__(
         self,
@@ -134,6 +189,7 @@ class OpenAICompatibleAdapter:
             raise ValueError("prices must not be negative")
         self.base_url = base_url.rstrip("/")
         self.model = model
+        self.model_id = model
         self._api_key = api_key
         self.price_in = price_in_micros_per_mtok
         self.price_out = price_out_micros_per_mtok

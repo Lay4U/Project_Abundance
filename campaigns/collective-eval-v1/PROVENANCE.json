@@ -1,0 +1,10 @@
+{
+  "campaign_id": "collective-eval-v1",
+  "synthetic": true,
+  "source": "Written by the Project Abundance author. Tasks are generated from fixed Python expressions (arithmetic, boolean logic, substring counting) with gold answers computed by Python. No third-party data, no scraped data, no personal data.",
+  "license": "CC0-1.0",
+  "license_text": "LICENSE",
+  "contains_secrets_or_personal_data": false,
+  "model_outputs": "NOT RUN. Submissions under submissions/ are deterministic synthetic fixtures, not model outputs.",
+  "reviewed_by": "project author (self-review only; no independent review)"
+}

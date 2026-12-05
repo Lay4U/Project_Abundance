@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/project-abundance/abundance/internal/state"
 	"github.com/project-abundance/abundance/internal/store"
 	"github.com/project-abundance/abundance/protocol"
 )
@@ -32,17 +33,30 @@ const (
 // Dashboard holds the fields named in DEVELOPMENT.md section 21. Pointer fields
 // are null in JSON when unmeasured.
 type Dashboard struct {
-	// AcceptedUniqueResults counts tasks with a succeeded result that a
-	// verify.report marked reproduced. Independence of verifiers is not checked.
-	AcceptedUniqueResults int64 `json:"accepted_unique_results"`
+	// AcceptedUniqueResults counts results whose verification is reproduced under
+	// the campaign policy: the default threshold of distinct operators, each with
+	// a confirmed-independent verify.report. Signature counts, verdict agreement
+	// and participant counts are separate fields and never substitute for it.
+	// Zero when no result is accepted. Null when a campaign's policy cannot be
+	// evaluated from this index (for example its campaign.create is missing).
+	AcceptedUniqueResults *int64 `json:"accepted_unique_results"`
 	// AttemptsTotal counts result.submitted events in the local index.
 	AttemptsTotal int64 `json:"attempts_total"`
 	// FailedAttempts counts result.submitted events with status failed.
 	FailedAttempts int64 `json:"failed_attempts"`
 	// DuplicateAttempts counts results beyond the first one for the same task.
 	DuplicateAttempts int64 `json:"duplicate_attempts"`
-	// ReproducibilityRate is reproduced / (reproduced + disputed) over verify.report events.
+	// ReproducibilityRate is model agreement: reproduced / (reproduced + disputed)
+	// over the verify.report verdicts. It counts reports, not operators.
 	ReproducibilityRate *float64 `json:"reproducibility_rate"`
+	// VerifyReportSignatures counts the verify.report events this index holds.
+	// Each is a signed event; the count is not an independence measure.
+	VerifyReportSignatures int64 `json:"verify_report_signatures"`
+	// ParticipantKeys counts distinct author keys in the index. A key is not a person.
+	ParticipantKeys int64 `json:"participant_keys"`
+	// VerifierOperators counts distinct operator_id labels on verify.report events.
+	// The labels are self-declared. Null when there are no verify reports.
+	VerifierOperators *int64 `json:"verifier_operators"`
 	// MedianReproductionSeconds is always null: no run duration is recorded in events.
 	MedianReproductionSeconds *float64 `json:"median_reproduction_seconds"`
 	// KnownAPICostUSD sums cost_spent_micros of all results. Null without results.
@@ -80,23 +94,24 @@ func Compute(ctx context.Context, ix *store.Index) (Dashboard, error) {
 	var d Dashboard
 	var (
 		resultsPerTask = map[string]int64{}
-		succeeded      = map[string]bool{}
-		reproducedTask = map[string]bool{}
 		reproduced     int64
 		disputed       int64
 		costMicros     int64
 		results        int64
+		keys           = map[string]bool{}
+		operators      = map[string]bool{}
+		byCampaign     = map[string][]*protocol.Event{}
 	)
 	for _, e := range events {
+		keys[e.AuthorKey] = true
+		byCampaign[e.CampaignID] = append(byCampaign[e.CampaignID], e)
 		key := e.CampaignID + "\x00" + e.TaskID
 		switch e.Kind {
 		case protocol.KindResultSubmitted:
 			results++
 			resultsPerTask[key]++
 			d.AttemptsTotal++
-			if payloadString(e, "status") == StatusSucceeded {
-				succeeded[key] = true
-			} else {
+			if payloadString(e, "status") != StatusSucceeded {
 				d.FailedAttempts++
 			}
 			costMicros += payloadInt(e, "cost_spent_micros")
@@ -104,23 +119,28 @@ func Compute(ctx context.Context, ix *store.Index) (Dashboard, error) {
 				d.UnknownCostAttempts++
 			}
 		case protocol.KindVerifyReport:
+			d.VerifyReportSignatures++
+			if op := payloadString(e, "operator_id"); op != "" {
+				operators[op] = true
+			}
 			switch payloadString(e, "verdict") {
 			case VerdictReproduced:
 				reproduced++
-				reproducedTask[key] = true
 			case VerdictDisputed:
 				disputed++
 			}
 		}
 	}
 
-	for key, n := range resultsPerTask {
+	d.ParticipantKeys = int64(len(keys))
+	for _, n := range resultsPerTask {
 		if n > 1 {
 			d.DuplicateAttempts += n - 1
 		}
-		if succeeded[key] && reproducedTask[key] {
-			d.AcceptedUniqueResults++
-		}
+	}
+	if d.VerifyReportSignatures > 0 {
+		n := int64(len(operators))
+		d.VerifierOperators = &n
 	}
 	if reproduced+disputed > 0 {
 		v := float64(reproduced) / float64(reproduced+disputed)
@@ -130,6 +150,7 @@ func Compute(ctx context.Context, ix *store.Index) (Dashboard, error) {
 		v := float64(costMicros) / 1e6
 		d.KnownAPICostUSD = &v
 	}
+	d.AcceptedUniqueResults = acceptedUnique(byCampaign)
 	if ix.CAS() != nil {
 		n, err := countAvailableArtifacts(ctx, ix)
 		if err != nil {
@@ -138,6 +159,20 @@ func Compute(ctx context.Context, ix *store.Index) (Dashboard, error) {
 		d.AvailableArtifacts = &n
 	}
 	return d, nil
+}
+
+// acceptedUnique sums the results that the policy view of each campaign accepts.
+// It returns nil (unmeasured) when any campaign's policy cannot be derived.
+func acceptedUnique(byCampaign map[string][]*protocol.Event) *int64 {
+	var total int64
+	for campaignID, events := range byCampaign {
+		view, err := state.Derive(campaignID, events, state.Options{})
+		if err != nil {
+			return nil
+		}
+		total += int64(view.Stats.Accepted)
+	}
+	return &total
 }
 
 func countAvailableArtifacts(ctx context.Context, ix *store.Index) (int64, error) {

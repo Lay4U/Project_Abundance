@@ -24,6 +24,15 @@ import (
 // hint that expires, not a lock (DEVELOPMENT.md section 6.3).
 const claimSlack = 2 * time.Minute
 
+// stopPoll is how often a running worker checks for a stop request.
+const stopPoll = 200 * time.Millisecond
+
+// Failure codes written into result events for runs this node could not finish.
+const (
+	codeCancelled = "CANCELLED"
+	codeTimeout   = "TIMEOUT"
+)
+
 // Summary reports one `contribute start` session.
 type Summary struct {
 	Attempted int
@@ -44,26 +53,37 @@ type candidate struct {
 	job        workerJob
 }
 
+// runResult is what runTask reports back to the session loop.
+type runResult struct {
+	status      string
+	failureCode string
+	// skipped is set when the run never started, with the reason.
+	skipped string
+}
+
 // Contribute runs approved tasks until there is none left, the session time
-// limit (consent max_minutes) passes, or a stop request appears. It returns an
-// error only for storage or signing failures. A failed or timed-out task is
-// recorded as a failed result, not returned as an error.
+// limit (consent max_minutes) passes, or a stop request appears. A stop request
+// that is already present when Contribute begins is reported and consumed: no
+// work runs. A stop request that arrives during a run cancels that worker.
+// Contribute returns an error only for storage or signing failures. A failed,
+// cancelled or timed-out task is recorded as a failed result.
 func (n *Node) Contribute(ctx context.Context) (Summary, error) {
 	if !n.Consent.ContributionEnabled {
 		return Summary{}, policy.ErrContributionDisabled
 	}
-	if err := clearStop(n.DataDir); err != nil {
-		return Summary{}, err
+	var sum Summary
+	if stopRequested(n.DataDir) {
+		sum.Stopped = "stop request found before start; nothing ran"
+		return sum, consumeStop(n.DataDir)
 	}
 	session, cancel := context.WithTimeout(ctx, time.Duration(n.Consent.MaxMinutes)*time.Minute)
 	defer cancel()
 
-	var sum Summary
 	tried := map[string]bool{}
 	for {
 		if stopRequested(n.DataDir) {
 			sum.Stopped = "stop requested"
-			return sum, nil
+			return sum, consumeStop(n.DataDir)
 		}
 		if session.Err() != nil {
 			if ctx.Err() != nil {
@@ -81,18 +101,33 @@ func (n *Node) Contribute(ctx context.Context) (Summary, error) {
 			return sum, nil
 		}
 		tried[cand.taskID] = true
-		status, err := n.runTask(session, cand)
+		res, err := n.runTask(session, cand)
 		if err != nil {
 			return sum, err
 		}
+		if res.skipped != "" {
+			sum.Skipped = append(sum.Skipped, fmt.Sprintf("%s: %s", cand.taskID, res.skipped))
+			if res.failureCode == codeBudgetExceeded {
+				sum.Stopped = "daily paid budget reached"
+				return sum, nil
+			}
+			continue
+		}
 		sum.Attempted++
-		if status == "succeeded" {
+		if res.status == "succeeded" {
 			sum.Succeeded++
 		} else {
 			sum.Failed++
 		}
+		if res.failureCode == codeCancelled {
+			sum.Stopped = "stop requested; the running task was cancelled"
+			return sum, consumeStop(n.DataDir)
+		}
 	}
 }
+
+// codeBudgetExceeded is the skip reason when today's paid budget cannot cover a reservation.
+const codeBudgetExceeded = "BUDGET_EXCEEDED"
 
 // nextTask finds the first approved, available, runnable task, in stable order.
 // Anything that fails the policy checks is recorded in sum.Skipped.
@@ -145,19 +180,44 @@ func (n *Node) prepare(ctx context.Context, campaignID, taskID string) (candidat
 	if err != nil {
 		return candidate{}, err.Error()
 	}
+	done, err := n.hasOwnResult(ctx, campaignID, taskID)
+	if err != nil {
+		return candidate{}, err.Error()
+	}
+	if done {
+		return candidate{}, "this node already submitted a result for this task"
+	}
 	dataset, err := n.Index.ArtifactBytes(ctx, spec.ArtifactHashes[0])
 	if err != nil {
 		return candidate{}, fmt.Sprintf("input artifact not held locally: %v", err)
 	}
-	spent, err := n.spentToday()
-	if err != nil {
-		return candidate{}, err.Error()
+	if int64(len(dataset)) > lim.MaxInputBytes {
+		return candidate{}, fmt.Sprintf("input is %d bytes, consent limit is %d", len(dataset), lim.MaxInputBytes)
 	}
-	job, err := n.buildJob(spec, lim, dataset, spent)
+	if int64(len(dataset))+lim.MaxOutputBytes > lim.DiskBytes {
+		return candidate{}, fmt.Sprintf("workspace needs %d bytes, consent disk limit is %d", int64(len(dataset))+lim.MaxOutputBytes, lim.DiskBytes)
+	}
+	job, err := n.buildJob(spec, lim, dataset)
 	if err != nil {
 		return candidate{}, err.Error()
 	}
 	return candidate{campaignID: campaignID, taskID: taskID, create: create, spec: spec, lim: lim, dataset: dataset, job: job}, ""
+}
+
+// hasOwnResult reports whether this node already submitted a result for the
+// task. A restart or a cancel must not produce a second result for it.
+func (n *Node) hasOwnResult(ctx context.Context, campaignID, taskID string) (bool, error) {
+	events, err := n.Index.EventsByCampaign(ctx, campaignID)
+	if err != nil {
+		return false, fmt.Errorf("contribute: reading campaign events: %w", err)
+	}
+	key := n.authorKey()
+	for _, e := range events {
+		if e.Kind == kindResultSubmit && e.TaskID == taskID && (key == "" || e.AuthorKey == key) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (n *Node) findTaskCreate(ctx context.Context, campaignID, taskID string) (*protocol.Event, error) {
@@ -195,31 +255,16 @@ func (n *Node) campaignIDs(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-func (n *Node) spentToday() (int64, error) {
-	l, err := loadLedger(n.DataDir, n.now().Format("2006-01-02"))
-	if err != nil {
-		return 0, err
-	}
-	return l.SpentMicros, nil
-}
-
-// buildJob turns a checked task into a worker job. The paid budget for the run
-// is the smaller of the task cap and what remains of today's local daily cap.
-// The API key is read here and passed only as that one environment variable.
-func (n *Node) buildJob(spec policy.TaskSpec, lim policy.Limits, dataset []byte, spentToday int64) (workerJob, error) {
-	budget := spentToday
-	if lim.APICostMicros > 0 {
-		dailyRoom := policy.MicrosFromUSD(n.Consent.DailyAPIUSD) - spentToday
-		budget += min(lim.APICostMicros, max(dailyRoom, 0))
-	}
+// buildJob turns a checked task into a worker job without its budget. The
+// budget is set in runTask, after the reservation has been taken. The API key
+// is read here and passed only as one environment variable.
+func (n *Node) buildJob(spec policy.TaskSpec, lim policy.Limits, dataset []byte) (workerJob, error) {
 	config := map[string]any{
-		"adapter":       spec.Adapter,
-		"allow_paid":    spec.Adapter == policy.AdapterOpenAICompatible,
-		"budget_micros": budget,
-		"spent_micros":  spentToday,
-		"timeout_s":     math.Max(1, lim.Runtime.Seconds()-5),
+		"adapter":    spec.Adapter,
+		"allow_paid": spec.Adapter == policy.AdapterOpenAICompatible,
+		"timeout_s":  math.Max(1, lim.Runtime.Seconds()-5),
 	}
-	job := workerJob{dataset: dataset, config: config, timeout: lim.Runtime}
+	job := workerJob{dataset: dataset, config: config, timeout: lim.Runtime, maxOutputBytes: lim.MaxOutputBytes}
 	switch spec.Adapter {
 	case policy.AdapterOllama:
 		o := n.Consent.Ollama
@@ -236,14 +281,14 @@ func (n *Node) buildJob(spec policy.TaskSpec, lim policy.Limits, dataset []byte,
 		if o == nil {
 			return workerJob{}, fmt.Errorf("%w: openai section missing", policy.ErrConsentInvalid)
 		}
-		secret := os.Getenv(o.APIKeyEnv)
-		if secret == "" {
-			return workerJob{}, fmt.Errorf("API key environment variable %q is not set", o.APIKeyEnv)
+		secret, err := openAIKey(o)
+		if err != nil {
+			return workerJob{}, err
 		}
 		section := map[string]any{
 			"base_url":                  o.BaseURL,
 			"model":                     o.Model,
-			"api_key_env":               o.APIKeyEnv,
+			"api_key_env":               workerKeyEnv(o),
 			"price_in_micros_per_mtok":  policy.MicrosFromUSD(o.PriceInUSDPerMTok),
 			"price_out_micros_per_mtok": policy.MicrosFromUSD(o.PriceOutUSDPerMTok),
 		}
@@ -251,35 +296,97 @@ func (n *Node) buildJob(spec policy.TaskSpec, lim policy.Limits, dataset []byte,
 			section["max_output_tokens"] = o.MaxOutputTokens
 		}
 		config["openai"] = section
-		job.env = map[string]string{o.APIKeyEnv: secret}
+		job.env = map[string]string{workerKeyEnv(o): secret}
 	}
 	return job, nil
 }
 
-// runTask claims the task, runs the worker, stores the result artifact and
-// writes result.submitted. A worker failure still produces a signed failed
-// result that counts any paid spend as unknown.
-func (n *Node) runTask(ctx context.Context, c candidate) (string, error) {
+// openAIKey returns the paid API key from the environment variable or the key
+// file named in consent. The value is never logged or put in an argument.
+func openAIKey(o *policy.OpenAIConfig) (string, error) {
+	if o.APIKeyFile != "" {
+		return policy.ReadAPIKeyFile(o.APIKeyFile)
+	}
+	secret := os.Getenv(o.APIKeyEnv)
+	if secret == "" {
+		return "", fmt.Errorf("API key environment variable %q is not set", o.APIKeyEnv)
+	}
+	return secret, nil
+}
+
+// workerKeyEnv is the variable name the worker reads the key from. A key file
+// is handed over under a fixed name, so the environment never names the file.
+func workerKeyEnv(o *policy.OpenAIConfig) string {
+	if o.APIKeyFile != "" {
+		return workerKeyVar
+	}
+	return o.APIKeyEnv
+}
+
+// workerKeyVar carries a key read from a key file into the worker.
+const workerKeyVar = "ABUNDANCE_API_KEY"
+
+// runTask reserves paid budget, claims the task, runs the worker, settles the
+// reservation, stores the result artifact and writes result.submitted. Every
+// path settles a paid reservation: a run whose outcome cannot be read is
+// settled at its full reservation as unknown, never at zero.
+func (n *Node) runTask(ctx context.Context, c candidate) (runResult, error) {
 	attempt, err := randomHex(16)
 	if err != nil {
-		return "", err
+		return runResult{}, err
 	}
+	paid := c.spec.Adapter == policy.AdapterOpenAICompatible
+	reserved := int64(0)
+	if paid {
+		reserved = c.lim.APICostMicros
+		before, err := reserveSpend(n.DataDir, n.now(), attempt, reserved, policy.MicrosFromUSD(n.Consent.DailyAPIUSD),
+			n.now().Add(c.lim.Runtime+claimSlack))
+		if errors.Is(err, ErrBudgetExceeded) {
+			return runResult{skipped: err.Error(), failureCode: codeBudgetExceeded}, nil
+		}
+		if err != nil {
+			return runResult{}, err
+		}
+		c.job.config["spent_micros"] = before
+		c.job.config["budget_micros"] = before + reserved
+	} else {
+		c.job.config["spent_micros"] = int64(0)
+		c.job.config["budget_micros"] = int64(0)
+	}
+
+	settled := !paid
+	settle := func(spent, unknown int64) error {
+		if settled {
+			return nil
+		}
+		settled = true
+		return settleSpend(n.DataDir, n.now(), attempt, spent, unknown)
+	}
+	// Any early return before the outcome is known settles the whole reservation as unknown.
+	defer func() { _ = settle(reserved, reserved) }()
+
 	expires := protocol.Timestamp(n.now().Add(c.lim.Runtime + claimSlack))
 	claim, err := n.emit(ctx, kindTaskClaim, c.campaignID, c.taskID, []string{c.create.EventID}, map[string]any{
 		"attempt_id": attempt,
 		"expires_at": expires,
 	})
 	if err != nil {
-		return "", err
+		return runResult{}, err
 	}
 
-	out := n.outcome(ctx, c)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+	go n.watchStop(cancelRun, watchDone)
+
+	out := n.outcome(runCtx, c)
+	if err := settle(out.spent, out.unknown); err != nil {
+		return runResult{}, err
+	}
 	artifactHash, err := n.Index.PutArtifact(ctx, out.artifact)
 	if err != nil {
-		return "", fmt.Errorf("contribute: storing result artifact: %w", err)
-	}
-	if err := n.recordSpend(out.spent, out.unknown); err != nil {
-		return "", err
+		return runResult{}, fmt.Errorf("contribute: storing result artifact: %w", err)
 	}
 
 	payload := map[string]any{
@@ -295,14 +402,35 @@ func (n *Node) runTask(ctx context.Context, c candidate) (string, error) {
 		"score_ppm":           out.scorePPM,
 		"cost_spent_micros":   out.spent,
 		"cost_unknown_micros": out.unknown,
+		// API cost is 0 for a local model and is never an estimate of electricity.
+		"api_cost_micros": out.spent,
+		"energy_measured": false,
+		"energy_joules":   nil,
 	}
 	if out.failureCode != "" {
 		payload["failure_code"] = out.failureCode
 	}
 	if _, err := n.emit(ctx, kindResultSubmit, c.campaignID, c.taskID, []string{claim.EventID}, payload); err != nil {
-		return "", err
+		return runResult{}, err
 	}
-	return out.status, nil
+	return runResult{status: out.status, failureCode: out.failureCode}, nil
+}
+
+// watchStop cancels the run when a stop request appears, and returns when the run ends.
+func (n *Node) watchStop(cancel context.CancelFunc, done <-chan struct{}) {
+	ticker := time.NewTicker(stopPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			if stopRequested(n.DataDir) {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 // runOutcome is what one worker run produced, in the shape the result event needs.
@@ -318,23 +446,32 @@ type runOutcome struct {
 	artifact    []byte
 }
 
-// outcome runs the worker and converts whatever happened into a result.
+// outcome runs the worker and converts whatever happened into a result. For a
+// paid adapter, a run that did not finish cleanly is charged at the whole
+// reservation, all of it unknown.
 func (n *Node) outcome(ctx context.Context, c candidate) runOutcome {
+	reserved := int64(0)
+	if c.spec.Adapter == policy.AdapterOpenAICompatible {
+		reserved = c.lim.APICostMicros
+	}
 	res, raw, err := runWorker(ctx, n.Worker, c.job)
 	if err != nil {
 		code := "WORKER_ERROR"
-		if errors.Is(err, ErrWorkerTimeout) {
-			code = "TIMEOUT"
+		switch {
+		case errors.Is(err, ErrWorkerTimeout):
+			code = codeTimeout
+		case errors.Is(err, ErrWorkerCancelled):
+			code = codeCancelled
+		case errors.Is(err, ErrOutputTooLarge):
+			code = "OUTPUT_TOO_LARGE"
 		}
-		// A killed paid run may already have been billed: count the full cap as unknown.
-		var unknown int64
-		if c.spec.Adapter == policy.AdapterOpenAICompatible {
-			unknown = c.lim.APICostMicros
-		}
-		return failedOutcome(code, c, unknown)
+		return failedOutcome(code, c, reserved)
+	}
+	if holdsSecret(raw, c.job.secrets()...) {
+		return failedOutcome("OUTPUT_BLOCKED", c, reserved)
 	}
 	if err := checkResult(res, c.spec.ExecutorSHA256, sha256Hex(c.dataset)); err != nil {
-		return failedOutcome("RESULT_INTEGRITY", c, c.lim.APICostMicros)
+		return failedOutcome("RESULT_INTEGRITY", c, reserved)
 	}
 	return runOutcome{
 		status:      res.Status,
@@ -349,33 +486,23 @@ func (n *Node) outcome(ctx context.Context, c candidate) runOutcome {
 	}
 }
 
-func failedOutcome(code string, c candidate, unknown int64) runOutcome {
+// failedOutcome records a run that did not finish. unknownPaid is the paid
+// reservation that must be treated as spent with an unknown outcome (0 for free adapters).
+func failedOutcome(code string, c candidate, unknownPaid int64) runOutcome {
 	artifact, _ := json.Marshal(map[string]any{
 		"schema":              "abundance-contribute-failure/1",
 		"status":              "failed",
 		"failure_code":        code,
 		"adapter":             c.spec.Adapter,
-		"cost_unknown_micros": unknown,
+		"cost_unknown_micros": unknownPaid,
 	})
 	return runOutcome{
 		status:      "failed",
 		failureCode: code,
-		spent:       unknown,
-		unknown:     unknown,
+		spent:       unknownPaid,
+		unknown:     unknownPaid,
 		artifact:    artifact,
 	}
-}
-
-// recordSpend adds one run's spend to today's local ledger.
-func (n *Node) recordSpend(spent, unknown int64) error {
-	day := n.now().Format("2006-01-02")
-	l, err := loadLedger(n.DataDir, day)
-	if err != nil {
-		return err
-	}
-	l.SpentMicros += spent
-	l.UnknownMicros += unknown
-	return saveLedger(n.DataDir, l)
 }
 
 func randomHex(nBytes int) (string, error) {

@@ -13,6 +13,8 @@ from abundance_worker.scrub import OutboundBlocked, check_outbound
         ("contact jane.doe@example.org today", "email"),
         ("call 010-1234-5678 now", "phone"),
         ("call +82-10-1234-5678 now", "phone"),
+        ("see https://user:hunter2pass@example.org/x", "url_credentials"),
+        ("fetch https://example.org/v1?api_key=abc123def456&page=2", "url_secret_query"),
     ],
 )
 def test_secret_and_personal_patterns_block(value, kind):
