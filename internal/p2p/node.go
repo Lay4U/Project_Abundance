@@ -555,7 +555,7 @@ func (n *Node) Close() error {
 	for _, w := range watches {
 		w.stop()
 	}
-	n.h.SetStreamHandler(ProtocolID, nil)
+	n.h.RemoveStreamHandler(ProtocolID) // a nil handler would panic on streams that arrive during shutdown
 	if n.gossip != nil {
 		n.gossip.close()
 	}

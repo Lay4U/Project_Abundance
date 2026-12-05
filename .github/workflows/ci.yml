@@ -135,4 +135,4 @@ jobs:
       - name: zizmor (pinned v1.33.1) on workflows
         run: |
           python -m pip install --disable-pip-version-check zizmor==1.33.1
-          python -m zizmor --no-progress .github/workflows
+          zizmor --no-progress .github/workflows
