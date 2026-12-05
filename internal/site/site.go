@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package site renders one export bundle as a static, read-only mirror: plain
+// HTML and JSON, no script, no server, no network access. The output can be
+// copied to any static host (DEVELOPMENT.md section 10, public mirror).
+//
+// Build verifies the bundle with export.Check before it writes anything, so a
+// tampered bundle produces no site. Every value from the bundle is HTML-escaped.
+package site
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"html"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/project-abundance/abundance/internal/export"
+	"github.com/project-abundance/abundance/protocol"
+)
+
+// Output file names, relative to the output directory.
+const (
+	IndexFile    = "index.html"
+	EventsFile   = "events.json"
+	ManifestFile = "manifest.json"
+)
+
+// Build renders the bundle at input (a directory, or a .zip made by
+// `abundance export`) into outDir. outDir is created if missing.
+func Build(input, outDir string) error {
+	bundle, cleanup, err := openBundle(input)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	m, err := export.Check(bundle)
+	if err != nil {
+		return fmt.Errorf("site: bundle does not verify, no site written: %w", err)
+	}
+	events, err := readEvents(filepath.Join(bundle, export.EventsFile))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return fmt.Errorf("site: creating %s: %w", outDir, err)
+	}
+	if err := copyFile(filepath.Join(bundle, export.ManifestFile), filepath.Join(outDir, ManifestFile)); err != nil {
+		return err
+	}
+	eventsJSON, err := json.MarshalIndent(events, "", "  ")
+	if err != nil {
+		return fmt.Errorf("site: encoding events: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, EventsFile), append(eventsJSON, '\n'), 0o644); err != nil {
+		return fmt.Errorf("site: writing %s: %w", EventsFile, err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, IndexFile), []byte(renderIndex(m, events)), 0o644); err != nil {
+		return fmt.Errorf("site: writing %s: %w", IndexFile, err)
+	}
+	return nil
+}
+
+// openBundle returns a directory holding the bundle. For a zip it extracts into
+// a fresh temporary directory, which cleanup removes.
+func openBundle(input string) (string, func(), error) {
+	noop := func() {}
+	if !strings.EqualFold(filepath.Ext(input), ".zip") {
+		return input, noop, nil
+	}
+	tmp, err := os.MkdirTemp("", "abundance-site-")
+	if err != nil {
+		return "", noop, fmt.Errorf("site: creating temporary directory: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+	if err := export.UnzipBundle(input, tmp); err != nil {
+		cleanup()
+		return "", noop, fmt.Errorf("site: %w", err)
+	}
+	return tmp, cleanup, nil
+}
+
+func readEvents(path string) ([]*protocol.Event, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("site: opening events: %w", err)
+	}
+	defer f.Close()
+	var out []*protocol.Event
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var e protocol.Event
+		if err := json.Unmarshal(line, &e); err != nil {
+			return nil, fmt.Errorf("site: decoding event line: %w", err)
+		}
+		out = append(out, &e)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("site: reading events: %w", err)
+	}
+	return out, nil
+}
+
+func copyFile(src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return fmt.Errorf("site: reading %s: %w", src, err)
+	}
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		return fmt.Errorf("site: writing %s: %w", dst, err)
+	}
+	return nil
+}
+
+// renderIndex builds the single HTML page. It has no script and a CSP that
+// allows only inline styles, so nothing in the bundle can execute.
+func renderIndex(m export.Manifest, events []*protocol.Event) string {
+	var b strings.Builder
+	esc := html.EscapeString
+	b.WriteString("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
+	b.WriteString("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n")
+	fmt.Fprintf(&b, "<title>Campaign %s</title>\n", esc(m.CampaignID))
+	b.WriteString("<style>body{font-family:sans-serif;margin:2rem;max-width:72rem}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:.3rem .5rem;text-align:left;font-size:.85rem;word-break:break-all}</style>\n")
+	b.WriteString("</head>\n<body>\n")
+	fmt.Fprintf(&b, "<h1>Campaign <code>%s</code></h1>\n", esc(m.CampaignID))
+	b.WriteString("<p>Static read-only mirror of a verified export bundle. The bundle is the source of truth; ")
+	b.WriteString("this page only displays it. Counts are of events and artifacts in this bundle, not of people.</p>\n")
+	fmt.Fprintf(&b, "<ul><li>events: %d</li><li>artifacts: %d</li><li>signed manifest: %t</li></ul>\n",
+		m.EventCount, m.ArtifactCount, m.Signature != "")
+	fmt.Fprintf(&b, "<p>Files: <a href=\"%s\">%s</a>, <a href=\"%s\">%s</a></p>\n",
+		ManifestFile, ManifestFile, EventsFile, EventsFile)
+	b.WriteString("<table>\n<thead><tr><th>#</th><th>kind</th><th>task</th><th>event id</th><th>author key</th><th>created at</th></tr></thead>\n<tbody>\n")
+	for i, e := range events {
+		fmt.Fprintf(&b, "<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>\n",
+			i+1, esc(e.Kind), esc(e.TaskID), esc(e.EventID), esc(e.AuthorKey), esc(e.CreatedAt))
+	}
+	b.WriteString("</tbody>\n</table>\n</body>\n</html>\n")
+	return b.String()
+}

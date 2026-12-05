@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "file": "qa.jsonl",
+  "sha256": "9d6766faf716579a1fd744a9e6f0ce8a5f5ff988e4879a822dafd0ddb17c6520",
+  "items": 20,
+  "synthetic": true,
+  "source": "Written by the Project Abundance author for the P2 and P3 safe-execution tests. No third-party data, no scraped data, no personal data.",
+  "license": "CC0-1.0",
+  "license_text": "LICENSES/CC0-1.0.txt",
+  "contains_secrets_or_personal_data": false,
+  "reviewed_by": "project author (self-review only; no independent review)"
+}

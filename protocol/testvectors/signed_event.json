@@ -1,0 +1,34 @@
+{
+  "protocol": "abundance/0.3",
+  "test_only": true,
+  "note": "TEST ONLY. Ed25519 private key seed is 32 bytes of 0x01 and is published here; never use this key outside tests. Signature is hex Ed25519 over UTF-8 bytes of \"abundance/0.3\" + 0x00 + event_id.",
+  "key_seed_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+  "author_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+  "canonical_event": "{\"author_key\":\"8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"campaign_id\":\"sha256:969512351a0cea134cb092f636e3180970276a01c2c6857cdd06dc6a95a62212\",\"created_at\":\"2025-12-05T00:00:00Z\",\"event_id\":\"sha256:b552f0a823f3ec4cd3d4130e449f6bccb6454f8659e4abd08e340250bf276524\",\"kind\":\"result.submitted\",\"network_id\":\"abundance-public-v1\",\"parents\":[\"sha256:ac5ef7adb00623991f7dc60637318f40f30c66db54553b94edf76e2594c0e9f3\"],\"payload\":{\"artifact_manifest\":\"sha256:ebfebc551fe0bf49f4d9810404bc431a1d1d07d4f5daffe64983c585c6bbe315\",\"attempt_id\":\"attempt-0001\",\"cost_micro_usd\":0,\"duration_ms\":300000,\"failure_code\":\"TIMEOUT\",\"notes\":\"fixture only: synthetic failure result, no real measurement\",\"status\":\"failed\",\"tokens_used\":0},\"signature\":\"4d0aa4b56d75798dc376d98d0c6098c5d8610313108302f7093f1350c48156a1497c2ce19d6de8c528543e644ecc58b1f1efec6cc365ed8b763bd7438a8cae0a\",\"task_id\":\"sha256:506416eebd9a882b4b0d34400797d9c267f88919ad8999ddd16dad5578e1253e\"}",
+  "event_id": "sha256:b552f0a823f3ec4cd3d4130e449f6bccb6454f8659e4abd08e340250bf276524",
+  "signature_input_hex": "6162756e64616e63652f302e33007368613235363a62353532663061383233663365633463643364343133306534343966366263636236343534663836353965346162643038653334303235306266323736353234",
+  "signature": "4d0aa4b56d75798dc376d98d0c6098c5d8610313108302f7093f1350c48156a1497c2ce19d6de8c528543e644ecc58b1f1efec6cc365ed8b763bd7438a8cae0a",
+  "event": {
+    "kind": "result.submitted",
+    "network_id": "abundance-public-v1",
+    "author_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+    "campaign_id": "sha256:969512351a0cea134cb092f636e3180970276a01c2c6857cdd06dc6a95a62212",
+    "task_id": "sha256:506416eebd9a882b4b0d34400797d9c267f88919ad8999ddd16dad5578e1253e",
+    "parents": [
+      "sha256:ac5ef7adb00623991f7dc60637318f40f30c66db54553b94edf76e2594c0e9f3"
+    ],
+    "created_at": "2025-12-05T00:00:00Z",
+    "payload": {
+      "artifact_manifest": "sha256:ebfebc551fe0bf49f4d9810404bc431a1d1d07d4f5daffe64983c585c6bbe315",
+      "attempt_id": "attempt-0001",
+      "cost_micro_usd": 0,
+      "duration_ms": 300000,
+      "failure_code": "TIMEOUT",
+      "notes": "fixture only: synthetic failure result, no real measurement",
+      "status": "failed",
+      "tokens_used": 0
+    },
+    "event_id": "sha256:b552f0a823f3ec4cd3d4130e449f6bccb6454f8659e4abd08e340250bf276524",
+    "signature": "4d0aa4b56d75798dc376d98d0c6098c5d8610313108302f7093f1350c48156a1497c2ce19d6de8c528543e644ecc58b1f1efec6cc365ed8b763bd7438a8cae0a"
+  }
+}

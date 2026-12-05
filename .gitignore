@@ -1,0 +1,15 @@
+# local build / agent harness artifacts
+logs/
+*.log
+.pi/
+chain.sh
+pi_runner.sh
+gate.log
+__pycache__/
+*.pyc
+.pytest_cache/
+/abundance
+/abundance.exe
+*.db
+*.db-wal
+*.db-shm

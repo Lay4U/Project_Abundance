@@ -1,0 +1,91 @@
+{
+  "protocol": "abundance/0.3",
+  "test_only": true,
+  "note": "Generated from protocol/testvectors_test.go sourceVectors. The canonical text and sha256 columns are computed by protocol.Canonical, never edited by hand.",
+  "number_limitation": "RFC 8785 float numbers are out of scope for these vectors: this implementation accepts integers only and rejects non-integer floats, so the official RFC 8785 number and float test cases are intentionally not reproduced here.",
+  "vectors": [
+    {
+      "name": "key_order_utf16",
+      "comment": "Object keys sort by UTF-16 code unit, not by UTF-8 byte: U+1F600 (surrogate pair D83D DE00) sorts before U+FFFF but after U+007E.",
+      "input": {
+        "~": 1,
+        "a": 2,
+        "B": 3,
+        "_": 4,
+        "\ud83d\ude00": 5,
+        "\uffff": 6,
+        "": 7,
+        "a ": 8,
+        "A": 9
+      },
+      "canonical": "{\"\":7,\"A\":9,\"B\":3,\"_\":4,\"a\":2,\"a \":8,\"~\":1,\"😀\":5,\"￿\":6}",
+      "sha256": "a9e35757c61151a47ada4830423a8a5cf2f1ea6c7653a71edbdb08e00cf2946e"
+    },
+    {
+      "name": "string_escaping",
+      "comment": "Minimal RFC 8785 escaping: quote and reverse solidus, \\b \\f \\n \\r \\t shortcuts, other C0 controls as lowercase \\u00xx, no escaping of solidus, U+2028, U+2029 or U+00AD.",
+      "input": [
+        "\"",
+        "\\",
+        "\/",
+        "\u0000",
+        "\u0001",
+        "\u001f",
+        "\u007f",
+        "\b",
+        "\f",
+        "\n",
+        "\r",
+        "\t",
+        "\u2028",
+        "\u2029",
+        "\u00ad",
+        "\u65e5\u672c\u8a9e",
+        "\ud83d\ude00"
+      ],
+      "canonical": "[\"\\\"\",\"\\\\\",\"/\",\"\\u0000\",\"\\u0001\",\"\\u001f\",\"\",\"\\b\",\"\\f\",\"\\n\",\"\\r\",\"\\t\",\"\u2028\",\"\u2029\",\"­\",\"日本語\",\"😀\"]",
+      "sha256": "460abc39132e834461e252e10f1cfd190afec098eeb89169b1699578e2ec1f3a"
+    },
+    {
+      "name": "integers_exact",
+      "comment": "Only integers are accepted. -0 canonicalizes to 0, an arbitrary precision integer literal is preserved, and true/false/null are lowercase literals.",
+      "input": {
+        "big": 10000000000000000000000,
+        "neg": -9223372036854775808,
+        "zero": -0,
+        "list": [
+          1,
+          2,
+          3
+        ],
+        "t": true,
+        "f": false,
+        "n": null
+      },
+      "canonical": "{\"big\":10000000000000000000000,\"f\":false,\"list\":[1,2,3],\"n\":null,\"neg\":-9223372036854775808,\"t\":true,\"zero\":0}",
+      "sha256": "eeb0edbb8ff79bd1d0b19b5e19089f489b67937e7ecae5d226ad10369dd63557"
+    },
+    {
+      "name": "nested_and_empty",
+      "comment": "No insignificant whitespace; empty object and empty array stay literal; nesting is ordered independently at every level.",
+      "input": {
+        "b": {},
+        "a": [
+          [],
+          [
+            1,
+            {
+              "z": 1,
+              "a": 2
+            }
+          ]
+        ],
+        "c": "\u65e5\u672c\u8a9e",
+        " ": 1,
+        "d": []
+      },
+      "canonical": "{\" \":1,\"a\":[[],[1,{\"a\":2,\"z\":1}]],\"b\":{},\"c\":\"日本語\",\"d\":[]}",
+      "sha256": "8a9af85e37cb35f8934ffbdf044229937122bd45ee15357a5513f4297f699b38"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "campaign": "first-benchmark",
+  "kind": "public_benchmark_reproduction",
+  "synthetic": true,
+  "description": "Synthetic 20-item Q/A fixture written by the project author for the P2 safe-execution test. It is a system check, not a research result.",
+  "inputs": [
+    {
+      "path": "fixture/qa.jsonl",
+      "sha256": "9d6766faf716579a1fd744a9e6f0ce8a5f5ff988e4879a822dafd0ddb17c6520",
+      "license": "CC0-1.0",
+      "synthetic": true
+    }
+  ],
+  "executor": "exact-match-eval-v1",
+  "executor_sha256": "0ba21a4648d4062f1e798b9c3cf791ca2a22b193ab205fd6591f3ce301c5e52f",
+  "adapter": "none",
+  "resources": {
+    "max_runtime_seconds": 60,
+    "max_api_cost_usd": 0
+  },
+  "verification": {
+    "metric": "exact_match",
+    "tolerance": 0,
+    "min_independent_reproductions": 2,
+    "verifier_policy": "deterministic-rerun-v1"
+  },
+  "publication": "all_research_evidence_public"
+}
