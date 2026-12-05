@@ -1149,7 +1149,7 @@ Rule used this round: a row is PASS only when every §14 requirement for it has 
 
 | Gate | Status | Reason |
 |---|---|---|
-| G0 Local | PARTIAL | Local gates passed in V07-01 to V07-07 records (gofmt, vet, Go tests, pytest). Not met in full: CI result pending push; `-race` not run locally; no clean clone. |
+| G0 Local | PASS (see CI addendum below) | Local gates passed in V07-01 to V07-07 records (gofmt, vet, Go tests, pytest). Not met in full: CI result pending push; `-race` not run locally; no clean clone. |
 | G1 Distributed | BLOCKED | Needs three or more independent operators on separate networks and N1 to N7 results. Not available. |
 | G2 Research | BLOCKED | Needs an approved model's non-risky output submitted and two or more independent verifications. Harness ready; only fixture output exists. |
 | G3 Public evidence | BLOCKED | Needs a third party to download the public bundle and score it offline. Local rescoring and mirror checks pass in fixture scope only. |
@@ -1177,3 +1177,15 @@ The P3 description of `accepted_unique_results` (the §21 table and the note bel
 - Linked from [README.md](../README.md), [JOIN.md](../JOIN.md) and [docs/ko/README.md](ko/README.md).
 
 Link check over all Markdown files in the repository, run after these edits: 37 files, 102 relative links, 0 broken, 0 advisory anchor misses.
+
+### v0.7 round 1 — CI result (supervisor addendum, 2026-12-06)
+
+First CI runs on GitHub-hosted runners exposed three defects, all fixed:
+
+1. **`internal/p2p` intermittent panic — root-caused and fixed.** `Node.Close` registered a `nil` stream handler (`SetStreamHandler(ProtocolID, nil)`); a stream arriving during shutdown called it and panicked inside go-libp2p's `SetStreamHandler` wrapper (reproduced on `windows-latest`). Now `RemoveStreamHandler(ProtocolID)`. Commit 758d659.
+2. **Implicit system proxy in the Python worker (security).** `urllib` honoured environment/Windows-registry proxy settings, so a paid adapter could send the API key through a proxy the participant never configured. The worker now uses an opener with no proxies; regression test `test_system_proxy_settings_are_never_used_implicitly` (fails without the fix). Commit 714a4bd. The worker's scrubbed error is now kept locally (`Node.LastWorkerError`, never published) instead of being dropped.
+3. **zizmor invocation** (`python -m zizmor` → `zizmor`). Commit 758d659.
+
+CI run on 714a4bd: **all jobs success** — test (ubuntu/macOS/windows), go race detector (ubuntu, `CGO_ENABLED=1`), supply-chain and workflow audit (govulncheck gate with GO-2024-3218 allowlisted, pip-audit, zizmor): https://github.com/Lay4U/Project_Abundance/actions/runs/47571274908
+
+G0 Local is therefore **PASS** for the tested scope (clean CI checkout, 3 OS, race on Linux). Unix-only key-file/process-group tests ran on the ubuntu/macOS jobs. Dependabot opened update PRs; they are not auto-merged and need owner review.
