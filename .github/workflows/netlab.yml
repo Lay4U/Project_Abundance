@@ -64,7 +64,11 @@ jobs:
           LAB_SEED: ${{ runner.temp }}/netlab-bin/seed
           LAB_OUT: ${{ runner.temp }}/netlab-out
           LAB_SYNC_WAIT: "240"
-        run: sudo -E bash scripts/netns/lab.sh
+        # sudo resets the environment on the hosted runner (sudo -E did not keep
+        # LAB_OUT), so the variables are passed explicitly.
+        run: >-
+          sudo env LAB_BIN="$LAB_BIN" LAB_SEED="$LAB_SEED" LAB_OUT="$LAB_OUT"
+          LAB_SYNC_WAIT="$LAB_SYNC_WAIT" bash scripts/netns/lab.sh
 
       - name: Upload results
         if: always()
@@ -72,5 +76,5 @@ jobs:
         with:
           name: netlab-results
           path: ${{ runner.temp }}/netlab-out
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
