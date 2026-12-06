@@ -43,8 +43,16 @@ func ScoreSubmissions(c *Campaign, split string, gold map[string]string, set *Su
 		return nil, wrap(ErrSplit, "campaign has no split %q", split)
 	}
 	out := map[string]ArmResult{}
-	for _, arm := range ArmIDs {
+	arms := ArmIDs
+	if len(set.Records[ManualArm]) > 0 {
+		arms = append(append([]string{}, ArmIDs...), ManualArm)
+	}
+	for _, arm := range arms {
 		spec := c.Prereg.Arms[arm]
+		if arm == ManualArm {
+			// One participant answer per task, scored like a single attempt.
+			spec = ArmSpec{Attempts: 1, Aggregation: "single"}
+		}
 		atts := make([]Attempt, 0, len(set.Records[arm]))
 		for _, rec := range set.Records[arm] {
 			a, err := validateRecord(c, sp, arm, rec, set.Artifacts, gold)

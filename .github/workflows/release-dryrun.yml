@@ -1,0 +1,57 @@
+# Release DRY-RUN. Not a release.
+#
+# Builds the cross-platform matrix, writes SHA256SUMS and SBOMs, checks
+# reproducibility, signs SHA256SUMS with an ephemeral key generated in this
+# job, and verifies the signature offline. Nothing is published: no tag, no
+# GitHub Release, no attestation, no release key. See docs/RELEASE.md.
+#
+# Trust boundary: manual dispatch only, never on push or pull_request, no
+# secrets, read-only token. The output is uploaded as a 7-day artifact.
+#
+# Every `uses:` is pinned to a full commit SHA with the release tag in a comment,
+# matching .github/workflows/ci.yml.
+name: release-dryrun
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dryrun:
+    name: release dry-run (ephemeral key, NOT a release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build matrix, SBOMs, SHA256SUMS, reproducibility check
+        run: bash scripts/release/build.sh
+
+      - name: Sign SHA256SUMS with ephemeral key and verify offline (dry-run)
+        run: bash scripts/release/sign_verify.sh
+
+      - name: Upload dry-run output (7 days)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dryrun
+          path: .omc/release-dryrun/
+          retention-days: 7
+          if-no-files-found: error

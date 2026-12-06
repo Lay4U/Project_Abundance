@@ -140,8 +140,8 @@ build_topology() {
   link_inet lab-carrier wan "$CARRIER_WAN_IP/24"
   ipn lab-carrier route add default via "$INET_GW"
   add_ns lab-r-cgn
-  mk_veth lab-carrier up lab-r-cgn wan
-  addr_up lab-carrier up 100.64.0.1/10
+  mk_veth lab-carrier cgnup lab-r-cgn wan
+  addr_up lab-carrier cgnup 100.64.0.1/10
   addr_up lab-r-cgn wan 100.64.0.2/10
   ipn lab-r-cgn route add default via 100.64.0.1
   nat_router lab-carrier wan sym
@@ -267,6 +267,13 @@ listen_addr() {
   grep -E "^listen +$pat" "$file" | head -n1 | awk '{print $2}'
 }
 
+circuit_addr() { # NAME RELAY_ADDR: relayed address of NAME once it holds a reservation
+  local name=$1 relay=$2
+  if dry; then echo "$relay/p2p-circuit/p2p/DRY"; return 0; fi
+  poll_until 90 grep -q '"stage":"relay_reservation","result":"reserved"' "$OUT_DIR/telemetry/$name.jsonl" || return 1
+  echo "$relay/p2p-circuit/p2p/$(peer_id "$name")"
+}
+
 peer_id() {
   if dry; then echo DRYPEERID; return 0; fi
   grep -m1 '^peer id' "$OUT_DIR/logs/$1.out" | awk '{print $3}'
@@ -324,7 +331,9 @@ bring_up_base() {
   start_node pub
   PUBA=$(listen_addr pub "/ip4/$PUB_IP/") || return 1
   start_node prb --relay "$R" --peer "$R" --peer "$PUBA"
-  PRBC=$(listen_addr prb "/ip4/$RELAY_IP/.*p2p-circuit") || return 1
+  # `start` prints listen addresses once, before any relay reservation exists, so the
+  # circuit address is built from the relay address once telemetry shows the reservation.
+  PRBC=$(circuit_addr prb "$R") || return 1
   PRBID=$(peer_id prb)
   local h
   for h in eim prc sym cgn; do
@@ -504,6 +513,9 @@ scenario_n7() { # partition G1={relay,pub,eim,prc} / G2={sym,cgn,prb}, then heal
 run_case() { # SCN_NAME FUNCTION
   SCN=$1
   OUT_DIR="$LAB_OUT/$SCN"
+  # Start clean: listen_addr and peer_id read the first match, so logs left by an
+  # earlier run would hand out stale peer ids.
+  if ! dry; then rm -rf "$OUT_DIR"; fi
   mkdir -p "$OUT_DIR"
   log "scenario $SCN: build topology"
   build_topology

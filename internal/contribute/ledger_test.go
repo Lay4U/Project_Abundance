@@ -137,6 +137,35 @@ func TestAbandonedReservationSettlesAsUnknownAfterExpiry(t *testing.T) {
 	}
 }
 
+// A lock that changes hands is a queue that is moving, not a stuck holder. Here
+// the lock is handed over every 200 ms for longer than ledgerLockWait in total,
+// then released; the waiter must get it once the handoffs stop.
+func TestLedgerLockWaitFollowsAMovingQueue(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, ledgerLockName)
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		end := time.Now().Add(ledgerLockWait + time.Second)
+		for time.Now().Before(end) {
+			time.Sleep(200 * time.Millisecond)
+			// A new holder takes the lock: a new file with a new modification time.
+			_ = os.WriteFile(lock, nil, 0o600)
+		}
+		_ = os.Remove(lock)
+	}()
+	unlock, err := acquireLedgerLock(dir)
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("waiter timed out behind a queue that kept moving: %v", err)
+	}
+	unlock()
+}
+
 // A lock file left by a crashed process (older than the stale limit) is taken over.
 func TestStaleLedgerLockIsTakenOver(t *testing.T) {
 	dir := t.TempDir()

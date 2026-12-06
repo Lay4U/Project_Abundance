@@ -180,6 +180,7 @@ func saveLedger(dir string, l ledger) error {
 func acquireLedgerLock(dir string) (func(), error) {
 	path := filepath.Join(dir, ledgerLockName)
 	deadline := time.Now().Add(ledgerLockWait)
+	var seen time.Time // modification time of the lock file this waiter last saw
 	for {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
@@ -187,9 +188,17 @@ func acquireLedgerLock(dir string) (func(), error) {
 			return func() { _ = os.Remove(path) }, nil
 		}
 		if errors.Is(err, os.ErrExist) {
-			if fi, statErr := os.Stat(path); statErr == nil && time.Since(fi.ModTime()) > ledgerLockStale {
-				_ = os.Remove(path)
-				continue
+			if fi, statErr := os.Stat(path); statErr == nil {
+				// A new holder means the queue is moving. The wait budget bounds a stuck
+				// holder, so it restarts whenever the lock changes hands.
+				if !fi.ModTime().Equal(seen) {
+					seen = fi.ModTime()
+					deadline = time.Now().Add(ledgerLockWait)
+				}
+				if time.Since(fi.ModTime()) > ledgerLockStale {
+					_ = os.Remove(path)
+					continue
+				}
 			}
 		}
 		// On Windows a create can fail with "access denied" while another process is

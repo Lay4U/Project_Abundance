@@ -44,6 +44,8 @@ type Counts struct {
 
 // ArmReport is the per-arm summary.
 type ArmReport struct {
+	// Provenance is fixture, generated, manual-import, or the origin of the submission set.
+	Provenance       string        `json:"provenance"`
 	Arm              string        `json:"arm"`
 	Aggregation      string        `json:"aggregation"`
 	AttemptsPerTask  int64         `json:"attempts_per_task"`
@@ -105,11 +107,32 @@ type Comparison struct {
 	BudgetStatus  string `json:"budget_status"`
 }
 
+// provenanceOf names where an arm's answers came from. The manual arm is always
+// a participant import; the pre-registered arms follow the submission set's origin.
+func provenanceOf(arm, origin string) string {
+	if arm == ManualArm {
+		return "manual-import"
+	}
+	switch origin {
+	case "fixture":
+		return "fixture"
+	case "model":
+		return "generated"
+	}
+	return origin
+}
+
 // BuildReport computes every statistic from the scored arms.
 func BuildReport(c *Campaign, split string, set *SubmissionSet, arms map[string]ArmResult) Report {
-	label := "fixture-only"
-	if set.Origin != "fixture" {
-		label = "model-or-manual-outputs"
+	_, hasManual := arms[ManualArm]
+	label := "model-or-manual-outputs"
+	switch {
+	case hasManual && set.Origin != "manual":
+		label = "mixed-provenance"
+	case hasManual:
+		label = "manual-import"
+	case set.Origin == "fixture":
+		label = "fixture-only"
 	}
 	r := Report{
 		Schema:             ReportSchema,
@@ -125,6 +148,12 @@ func BuildReport(c *Campaign, split string, set *SubmissionSet, arms map[string]
 	}
 	for _, arm := range ArmIDs {
 		r.Arms = append(r.Arms, buildArm(arm, arms[arm]))
+	}
+	if hasManual {
+		r.Arms = append(r.Arms, buildArm(ManualArm, arms[ManualArm]))
+	}
+	for i := range r.Arms {
+		r.Arms[i].Provenance = provenanceOf(r.Arms[i].Arm, set.Origin)
 	}
 	r.Comparisons = buildComparisons(c, arms, r.ToleranceBudgetPPM)
 	r.Notes = notes(set.Origin, split, r.Tasks)

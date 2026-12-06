@@ -129,7 +129,9 @@ func TestCancelKillsTheWorkerProcessTree(t *testing.T) {
 // A runtime limit kills the whole tree too, and reports TIMEOUT rather than cancel.
 func TestRuntimeLimitKillsTheWorkerProcessTree(t *testing.T) {
 	cfg := fakeWorker(t)
-	job := workerJob{dataset: []byte("sleep\n"), config: map[string]any{}, timeout: 2 * time.Second}
+	// The limit leaves room for Python to start and spawn its child on a loaded
+	// machine; a 2s limit sometimes killed the worker before it wrote pids.txt.
+	job := workerJob{dataset: []byte("sleep\n"), config: map[string]any{}, timeout: startupMargin}
 	_, _, err := runWorker(context.Background(), cfg, job)
 	if !errors.Is(err, ErrWorkerTimeout) {
 		t.Fatalf("err = %v, want ErrWorkerTimeout", err)
@@ -231,7 +233,7 @@ func TestPaidTimeoutSettlesTheReservationAsUnknown(t *testing.T) {
 	t.Setenv("ABUNDANCE_TEST_OPENAI_KEY", "test-only-not-a-real-key-0123456789")
 	author := newTestNode(t)
 	worker := newTestNode(t)
-	cid, tid := publishRawPaid(t, author, "sleep\n", 1, 1000)
+	cid, tid := publishRawPaid(t, author, "sleep\n", int(startupMargin/time.Second), 1000)
 	syncFrom(t, worker, author)
 	optIn(worker, cid)
 	worker.Consent.AllowedAdapters = []string{policy.AdapterNone, policy.AdapterOpenAICompatible}
@@ -354,3 +356,7 @@ func publishRawPaid(t *testing.T, n *Node, dataset string, maxRuntimeSecs int, m
 	}
 	return cid, tid
 }
+
+// startupMargin is a runtime limit long enough for the fake worker to start its
+// child and write pids.txt before the limit kills it, even on a loaded machine.
+const startupMargin = 10 * time.Second

@@ -21,10 +21,14 @@ import (
 	"github.com/project-abundance/abundance/protocol"
 )
 
-// cmdCampaign handles `abundance campaign inspect <campaign-dir|id>`. It is read-only.
-func cmdCampaign(out, errOut io.Writer, args []string) int {
+// cmdCampaign handles `abundance campaign inspect <campaign-dir|id>` (read-only)
+// and `abundance campaign publish --dir DIR` (see publish.go).
+func cmdCampaign(in io.Reader, out, errOut io.Writer, args []string) int {
+	if len(args) > 0 && args[0] == "publish" {
+		return cmdCampaignPublish(in, out, errOut, args[1:])
+	}
 	if len(args) != 2 || args[0] != "inspect" {
-		fmt.Fprint(errOut, "usage: abundance campaign inspect <campaign-dir|id>\n")
+		fmt.Fprint(errOut, "usage: abundance campaign inspect <campaign-dir|id> | abundance campaign publish --dir DIR [--yes]\n")
 		return 2
 	}
 	dir, err := participate.ResolveCampaign(args[1])
@@ -171,7 +175,12 @@ func printImportSummary(out io.Writer, ch participate.Checked) {
 
 // confirmed asks for an explicit y. Anything else, including end of input, is a no.
 func confirmed(in io.Reader, out io.Writer) bool {
-	fmt.Fprint(out, "create a signed result event for this answer? type y to confirm: ")
+	return confirmPrompt(in, out, "create a signed result event for this answer? type y to confirm: ")
+}
+
+// confirmPrompt asks one question and accepts only y or yes. End of input is a no.
+func confirmPrompt(in io.Reader, out io.Writer, question string) bool {
+	fmt.Fprint(out, question)
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && line == "" {
 		return false

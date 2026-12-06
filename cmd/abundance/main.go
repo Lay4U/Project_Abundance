@@ -106,7 +106,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	case "api":
 		return cmdAPI(ctx, out, errOut, args[1:])
 	case "campaign":
-		return cmdCampaign(out, errOut, args[1:])
+		return cmdCampaign(os.Stdin, out, errOut, args[1:])
 	case "task":
 		return cmdTask(out, errOut, args[1:])
 	case "result":
@@ -146,6 +146,8 @@ func usage(w io.Writer) {
   abundance eval run --campaign DIR --submissions DIR --out DIR [--split dev|heldout]
                    [--heldout-answers FILE]
   abundance campaign inspect <campaign-dir|id>
+  abundance campaign publish --dir <campaign-dir> [--data-dir DIR] [--yes]
+  abundance eval generate --campaign DIR --split dev --adapter none|ollama|openai-compatible --arms S1,S2,S3,S4 --budget-tokens N --out DIR
   abundance task export <task-id> --campaign DIR --out FILE
   abundance result import --bundle FILE [--campaign DIR] [--data-dir DIR] [--yes]
   abundance verify <result-id> [--data-dir DIR] [--python P] [--worker-dir D]

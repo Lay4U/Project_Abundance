@@ -129,12 +129,14 @@ func LoadSubmissions(dir string) (*SubmissionSet, error) {
 		if !ok {
 			return nil, wrap(ErrUnequalInputs, "arm %s has no results.jsonl", arm)
 		}
-		for i, line := range nonEmptyLines(body) {
-			var r Record
-			if err := strictDecode(line, &r); err != nil {
-				return nil, wrap(ErrSchema, "%s/results.jsonl line %d: %v", arm, i+1, err)
-			}
-			s.Records[arm] = append(s.Records[arm], r)
+		if s.Records[arm], err = decodeRecords(arm, body); err != nil {
+			return nil, err
+		}
+	}
+	// The manual arm is optional: it holds imported participant answers.
+	if body, ok := s.Files[ManualArm+"/results.jsonl"]; ok {
+		if s.Records[ManualArm], err = decodeRecords(ManualArm, body); err != nil {
+			return nil, err
 		}
 	}
 	for name := range s.Files {
@@ -145,11 +147,24 @@ func LoadSubmissions(dir string) (*SubmissionSet, error) {
 	return s, nil
 }
 
+// decodeRecords parses one arm's results.jsonl with strict field checks.
+func decodeRecords(arm string, body []byte) ([]Record, error) {
+	var out []Record
+	for i, line := range nonEmptyLines(body) {
+		var r Record
+		if err := strictDecode(line, &r); err != nil {
+			return nil, wrap(ErrSchema, "%s/results.jsonl line %d: %v", arm, i+1, err)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 func isKnownSubmissionFile(name string) bool {
-	if name == "origin.json" || strings.HasPrefix(name, "artifacts/") {
+	if name == "origin.json" || name == GenerationFile || strings.HasPrefix(name, "artifacts/") {
 		return true
 	}
-	for _, arm := range ArmIDs {
+	for _, arm := range append(append([]string{}, ArmIDs...), ManualArm) {
 		if name == arm+"/results.jsonl" {
 			return true
 		}

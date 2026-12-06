@@ -1,6 +1,22 @@
 # Release design (V07-10, design only)
 
-> **Status: NOT RUN.** This is a design. Nothing in this document has been triggered, built, or tested. No release workflow file exists in the repository, and none should be added by an agent. Every tool name, action version, and command below is a **proposal** and must be verified against its official documentation before use.
+> **Status: DRY-RUN ONLY.** The release dry-run exists (R2-G, see "Dry-run implementation" below): `.github/workflows/release-dryrun.yml`, `scripts/release/build.sh`, `scripts/release/sign_verify.sh`. It is manual (`workflow_dispatch`), creates no tag, no GitHub Release, and no attestation, and uses an ephemeral signing key that is not a release key. **No release has been made.** No `release.yml` exists, and none should be added by an agent. The rest of this document is still a design; every proposal below remains unverified unless the dry-run section says otherwise.
+
+## Dry-run implementation (R2-G)
+
+| Piece | Where | What it does |
+|---|---|---|
+| Build matrix | `scripts/release/build.sh` | `CGO_ENABLED=0`, `-trimpath -buildvcs=true -ldflags "-s -w -buildid="`, for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, plus the worker source tarball (`gzip -n`, fixed mtime from the commit time, sorted entries, owner 0). |
+| Reproducibility | `build.sh` | Two full builds, each with a fresh `GOCACHE`, compared file by file. Result in `repro-check.txt`. Fails if they differ. |
+| SBOM, Go | `build.sh` | One CycloneDX file per target via `cyclonedx-gomod` v1.12.0 (`go run` pinned). The module graph depends on GOOS/GOARCH, so each target has its own SBOM. Timestamps make these files differ between runs, so they are excluded from the reproducibility comparison. |
+| SBOM, Python worker | `scripts/release/worker_sbom.py` | Standard library only (`ast` and `hashlib`). The script fails if any module under `worker/abundance_worker` imports something outside `sys.stdlib_module_names` and the package itself. The SBOM lists source files with SHA-256 and declares zero third-party dependencies. `worker/tests` needs pytest and is out of scope for the runtime SBOM. |
+| Checksums | `build.sh` | `SHA256SUMS` over `abundance-*` and `sbom-*`, `LC_ALL=C` order. |
+| Signature | `scripts/release/sign_verify.sh` | Generates an ephemeral minisign key (`aead.dev/minisign/cmd/minisign@v0.3.0`, unencrypted, in a temp dir), signs `SHA256SUMS`, verifies offline with only the public key, then checks that a one-byte change is rejected. The secret key is deleted on exit. The public key is written as `dryrun-ephemeral-minisign.pub`. |
+| Output | `.omc/release-dryrun/` | Gitignored. Uploaded as the `release-dryrun` artifact with 7-day retention. |
+
+Not in the dry-run: a release key, an offline key ceremony, an attested build provenance statement, a published artifact, or an independent verification on a second machine. The owner checklist below still applies before any real release.
+
+SAST runs in `.github/workflows/sast.yml` on push to `main` and on pull requests: gosec v2.30.0, bandit 1.9.4 on `worker/`, and semgrep 1.188.0 with `p/golang`, `p/python`, and `p/secrets`. The gates fail on HIGH (`gosec -severity high`, `bandit -lll`, semgrep `ERROR`). Findings and triage are recorded in `docs/verification/R2-G.md`.
 
 ## Principles
 

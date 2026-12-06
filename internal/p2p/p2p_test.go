@@ -441,9 +441,12 @@ func TestEventCreatedOnAReachesBandCAndNetworkSurvivesALoss(t *testing.T) {
 		if len(parents) != 1 || parents[0] != submit.EventID {
 			t.Fatalf("%s: the verify.report event has parents %v, want the result.submitted event", n.name, parents)
 		}
-		if bad := n.verifyArtifacts(); len(bad) > 0 {
-			t.Fatalf("%s: artifacts do not hash to their addresses: %v", n.name, bad)
-		}
+		// Gossip delivers the event and registers its artifact address, but the
+		// bytes arrive only in a later sync pull. Wait for that pull to finish
+		// instead of checking while the address is still registered without bytes.
+		waitFor(t, n.name+" holds every artifact the events reference", func() bool {
+			return len(n.verifyArtifacts()) == 0
+		})
 	}
 }
 

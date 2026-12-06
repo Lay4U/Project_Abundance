@@ -187,7 +187,7 @@ func TestTaskExportWritesOnlyPublicInputAndNeverOverwrites(t *testing.T) {
 
 func TestCampaignInspectIsReadOnlyAndPrintsNoAnswers(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := cmdCampaign(&out, &errOut, []string{"inspect", cliCampaign}); code != 0 {
+	if code := cmdCampaign(strings.NewReader(""), &out, &errOut, []string{"inspect", cliCampaign}); code != 0 {
 		t.Fatalf("inspect failed: %s", errOut.String())
 	}
 	text := out.String()

@@ -20,6 +20,8 @@ type Options struct {
 	// Split is "dev" (default) or "heldout". Heldout needs HeldoutAnswers.
 	Split          string
 	HeldoutAnswers string
+	// Imported are checked participant answers, scored as the manual arm.
+	Imported []Imported
 }
 
 // Result summarizes a finished run.
@@ -58,6 +60,9 @@ func Run(opts Options) (*Result, error) {
 	}
 	set, err := LoadSubmissions(opts.SubmissionsDir)
 	if err != nil {
+		return nil, err
+	}
+	if err := addImported(set, opts.Imported); err != nil {
 		return nil, err
 	}
 	if err := set.CheckLeakage(c.Manifest.Canary, heldoutLines); err != nil {

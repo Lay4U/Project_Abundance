@@ -49,6 +49,14 @@ const (
 // ArmIDs are the four pre-registered arms, in report order.
 var ArmIDs = []string{"S1", "S2", "S3", "S4"}
 
+// ManualArm holds imported participant answers (one attempt per task). It is not
+// pre-registered; its report row is marked manual-import.
+const ManualArm = "manual"
+
+// GenerationFile is written by `abundance eval generate` next to origin.json. It
+// records the arms, the token budget and the calls made. It is not scored.
+const GenerationFile = "generation.json"
+
 // Outcome is the classification of one attempt or of one task in one arm.
 type Outcome string
 
