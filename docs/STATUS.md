@@ -1210,3 +1210,15 @@ External resources (independent operators, approved paid model, independent huma
 Security-relevant behaviour changes in this round: campaign approvals bind to the creator key; verification counts only locally trusted verifier keys (default: none, so nothing is `reproduced` until a node trusts verifiers); held-out v1 of collective-eval-v1 is marked compromised and replaced by a salted-commitment v2; the worker refuses HTTP redirects.
 
 Still BLOCKED (needs people or money): runs across real independent networks and operators, a real approved model evaluation on held-out data, an independent human security review, a signed release.
+
+### Round 2 CI evidence (2026-12-06)
+
+| Workflow | Commit | Result |
+|---|---|---|
+| ci (3 OS tests, race, supply-chain + zizmor) | c231e28 | success — https://github.com/Lay4U/Project_Abundance/actions/runs/47602124742 |
+| netlab (SIMULATED N1–N7, artifact `netlab-results`) | 3299d47 | success, all scenarios PASS — https://github.com/Lay4U/Project_Abundance/actions/runs/47601905912 |
+| sast (gosec, bandit, semgrep) | 2484ac8 | success — https://github.com/Lay4U/Project_Abundance/actions/runs/47596776976 |
+| model-smoke (SIMULATED, qwen2.5:0.5b) | 2484ac8 | success — https://github.com/Lay4U/Project_Abundance/actions/runs/47597069984 |
+| release-dryrun (reproducible build, SBOM, ephemeral signature) | 2484ac8 | success — https://github.com/Lay4U/Project_Abundance/actions/runs/47597073298 |
+
+Dependencies: go-multihash 0.3.0 (PR #2 merged); modernc.org/sqlite 1.64.0 (c231e28, supersedes PR #1). govulncheck: only GO-2024-3218 reachable (allowlisted, no upstream fix).
