@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,7 +56,51 @@ var allowedMIME = map[string]bool{
 	"image/webp":               true,
 }
 
+// allowedLicenses lists the license identifiers a bundle may record for an
+// artifact. Anything else is refused, so the page never shows an unvetted claim.
+var allowedLicenses = map[string]bool{
+	"CC0-1.0":      true,
+	"CC-BY-4.0":    true,
+	"CC-BY-SA-4.0": true,
+	"MIT":          true,
+	"Apache-2.0":   true,
+	"ODbL-1.0":     true,
+}
+
+// Errors for artifact metadata the bundle records but the site refuses.
+var (
+	// ErrMIMENotAllowed means a manifest artifact_meta names a content type outside allowedMIME.
+	ErrMIMENotAllowed = errors.New("site: artifact content type is not on the allowlist")
+	// ErrLicenseNotAllowed means a manifest artifact_meta names a license outside allowedLicenses.
+	ErrLicenseNotAllowed = errors.New("site: artifact license is not on the allowlist")
+)
+
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// artifactType returns the declared MIME and license for one artifact. Without
+// a manifest entry, or with empty fields, it returns application/octet-stream
+// and a nil license. A recorded value outside the allowlist is an error.
+func artifactType(m export.Manifest, hash string) (string, *string, error) {
+	meta, ok := m.ArtifactMeta[hash]
+	if !ok {
+		return declaredMIME, nil, nil
+	}
+	mime := declaredMIME
+	if meta.MIME != "" {
+		if !mimeAllowed(meta.MIME) {
+			return "", nil, fmt.Errorf("%w: %q for %s", ErrMIMENotAllowed, meta.MIME, hash)
+		}
+		mime = meta.MIME
+	}
+	if meta.License == "" {
+		return mime, nil, nil
+	}
+	if !allowedLicenses[meta.License] {
+		return "", nil, fmt.Errorf("%w: %q for %s", ErrLicenseNotAllowed, meta.License, hash)
+	}
+	license := meta.License
+	return mime, &license, nil
+}
 
 // FileRecord is one entry in artifacts.json. License is nil when the bundle
 // does not record one for the file, and renders as "not recorded".
@@ -135,6 +180,12 @@ func copyHashed(src, dst string, max int64) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
+// artifactTypeInfo is the validated display type of one artifact.
+type artifactTypeInfo struct {
+	mime    string
+	license *string
+}
+
 // artifactRecords validates every artifact the manifest lists, then copies it
 // to its hash-addressed path. All checks run before the first write, so a
 // refused artifact leaves the output directory untouched.
@@ -147,8 +198,13 @@ func artifactRecords(bundle, outDir string, m export.Manifest, max int64) ([]Fil
 			return nil, err
 		}
 	}
-	if !mimeAllowed(declaredMIME) {
-		return nil, fmt.Errorf("site: declared mime %q is not allowed", declaredMIME)
+	types := make(map[string]artifactTypeInfo, len(m.ArtifactHashes))
+	for _, hash := range m.ArtifactHashes {
+		mime, license, err := artifactType(m, hash)
+		if err != nil {
+			return nil, err
+		}
+		types[hash] = artifactTypeInfo{mime: mime, license: license}
 	}
 	dstDir := filepath.Join(outDir, filepath.FromSlash(ArtifactsOutDir))
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
@@ -171,7 +227,8 @@ func artifactRecords(bundle, outDir string, m export.Manifest, max int64) ([]Fil
 			Path:         ArtifactsOutDir + "/" + hash,
 			SHA256:       sum,
 			SizeBytes:    size,
-			DeclaredMIME: declaredMIME,
+			DeclaredMIME: types[hash].mime,
+			License:      types[hash].license,
 		})
 	}
 	return out, nil

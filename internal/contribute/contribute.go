@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"time"
 
@@ -29,8 +31,9 @@ const stopPoll = 200 * time.Millisecond
 
 // Failure codes written into result events for runs this node could not finish.
 const (
-	codeCancelled = "CANCELLED"
-	codeTimeout   = "TIMEOUT"
+	codeCancelled   = "CANCELLED"
+	codeTimeout     = "TIMEOUT"
+	codeMemoryLimit = "MEMORY_LIMIT"
 )
 
 // Summary reports one `contribute start` session.
@@ -264,7 +267,13 @@ func (n *Node) buildJob(spec policy.TaskSpec, lim policy.Limits, dataset []byte)
 		"allow_paid": spec.Adapter == policy.AdapterOpenAICompatible,
 		"timeout_s":  math.Max(1, lim.Runtime.Seconds()-5),
 	}
-	job := workerJob{dataset: dataset, config: config, timeout: lim.Runtime, maxOutputBytes: lim.MaxOutputBytes}
+	job := workerJob{
+		dataset:        dataset,
+		config:         config,
+		timeout:        lim.Runtime,
+		maxOutputBytes: lim.MaxOutputBytes,
+		maxMemoryBytes: int64(lim.MemoryMB) << 20,
+	}
 	switch spec.Adapter {
 	case policy.AdapterOllama:
 		o := n.Consent.Ollama
@@ -384,17 +393,22 @@ func (n *Node) runTask(ctx context.Context, c candidate) (runResult, error) {
 	if err := settle(out.spent, out.unknown); err != nil {
 		return runResult{}, err
 	}
+	if err := n.writeRunMetadata(attempt, c, out); err != nil {
+		return runResult{}, err
+	}
 	artifactHash, err := n.Index.PutArtifact(ctx, out.artifact)
 	if err != nil {
 		return runResult{}, fmt.Errorf("contribute: storing result artifact: %w", err)
 	}
 
 	payload := map[string]any{
-		"attempt_id":          attempt,
-		"status":              out.status,
-		"executor":            c.spec.Executor,
-		"executor_sha256":     c.spec.ExecutorSHA256,
-		"adapter":             c.spec.Adapter,
+		"attempt_id":      attempt,
+		"status":          out.status,
+		"executor":        c.spec.Executor,
+		"executor_sha256": c.spec.ExecutorSHA256,
+		"adapter":         c.spec.Adapter,
+		// Self-declared label for the executor's operator; verification compares it with verifiers.
+		"operator_id":         n.OperatorID,
 		"artifact_manifest":   protocol.Ref(artifactHash),
 		"total":               out.total,
 		"completed":           out.completed,
@@ -414,6 +428,46 @@ func (n *Node) runTask(ctx context.Context, c candidate) (runResult, error) {
 		return runResult{}, err
 	}
 	return runResult{status: out.status, failureCode: out.failureCode}, nil
+}
+
+// localRunRecord is the unsigned local run metadata of one attempt. It is written
+// under the node's data directory and never published or hashed.
+type localRunRecord struct {
+	Schema     string      `json:"schema"`
+	AttemptID  string      `json:"attempt_id"`
+	CampaignID string      `json:"campaign_id"`
+	TaskID     string      `json:"task_id"`
+	Status     string      `json:"status"`
+	Failure    string      `json:"failure_code,omitempty"`
+	Host       string      `json:"host"`
+	Run        RunMetadata `json:"run"`
+}
+
+// writeRunMetadata stores the run-environment facts of one attempt locally. These
+// facts stay out of the hashed result and the signed event by design.
+func (n *Node) writeRunMetadata(attempt string, c candidate, out runOutcome) error {
+	dir := filepath.Join(n.DataDir, "run-metadata")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("contribute: run metadata directory: %w", err)
+	}
+	rec := localRunRecord{
+		Schema:     "abundance-local-run-record/1",
+		AttemptID:  attempt,
+		CampaignID: c.campaignID,
+		TaskID:     c.taskID,
+		Status:     out.status,
+		Failure:    out.failureCode,
+		Host:       runtime.GOOS + "/" + runtime.GOARCH,
+		Run:        out.run,
+	}
+	raw, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return fmt.Errorf("contribute: encoding run metadata: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, attempt+".json"), raw, 0o600); err != nil {
+		return fmt.Errorf("contribute: writing run metadata: %w", err)
+	}
+	return nil
 }
 
 // watchStop cancels the run when a stop request appears, and returns when the run ends.
@@ -444,6 +498,8 @@ type runOutcome struct {
 	spent       int64
 	unknown     int64
 	artifact    []byte
+	// run is the unsigned run metadata of a finished run (zero for a failed one).
+	run RunMetadata
 }
 
 // outcome runs the worker and converts whatever happened into a result. For a
@@ -465,6 +521,8 @@ func (n *Node) outcome(ctx context.Context, c candidate) runOutcome {
 			code = codeCancelled
 		case errors.Is(err, ErrOutputTooLarge):
 			code = "OUTPUT_TOO_LARGE"
+		case errors.Is(err, ErrWorkerMemoryLimit):
+			code = codeMemoryLimit
 		}
 		return failedOutcome(code, c, reserved)
 	}
@@ -481,9 +539,10 @@ func (n *Node) outcome(ctx context.Context, c candidate) runOutcome {
 		completed:   res.Completed,
 		correct:     res.Correct,
 		scorePPM:    res.ScorePPM,
-		spent:       res.Cost.SpentMicrosThisRun,
-		unknown:     res.Cost.UnknownMicrosThisRun,
+		spent:       res.Run.Cost.SpentMicrosThisRun,
+		unknown:     res.Run.Cost.UnknownMicrosThisRun,
 		artifact:    raw,
+		run:         res.Run,
 	}
 }
 

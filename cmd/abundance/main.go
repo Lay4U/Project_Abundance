@@ -128,6 +128,7 @@ func usage(w io.Writer) {
   abundance init   [--data-dir DIR] [--network NETWORK_ID]
   abundance start  [--data-dir DIR] [--network NETWORK_ID]
                    [--listen MULTIADDR ...] [--peer MULTIADDR ...] [--quiet]
+                   [--telemetry FILE] [--allow-private-relay-addrs]
                    [--bootstrap MULTIADDR ...] [--relay MULTIADDR ...]
   abundance status [--data-dir DIR] [--no-probe]
   abundance relay enable   [--data-dir DIR] --max-kbps N
@@ -278,8 +279,13 @@ func cmdStart(ctx context.Context, out, errOut io.Writer, args []string) int {
 	fs.Var(&bootstrap, "bootstrap", "DHT bootstrap multiaddr (with /p2p/ID); repeat, dead entries are tolerated")
 	fs.Var(&relays, "relay", "relay multiaddr (with /p2p/ID) to hold a reservation on; repeat for more than one")
 	quiet := fs.Bool("quiet", false, "log only to stderr at warn level and above")
+	telemetryPath := fs.String("telemetry", "", "append per-stage connectivity telemetry (JSON lines) to this file")
+	allowPrivateRelay := fs.Bool("allow-private-relay-addrs", false, "LAB ONLY: let this relay advertise loopback and private addresses")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if *allowPrivateRelay {
+		fmt.Fprintln(errOut, "warning: --allow-private-relay-addrs is lab-only; relay reservations may advertise loopback and private addresses")
 	}
 	p := nodePaths{
 		dir:       *dir,
@@ -323,6 +329,19 @@ func cmdStart(ctx context.Context, out, errOut io.Writer, args []string) int {
 	bootstrapAddrs := append(append([]string(nil), policy.Bootstrap...), bootstrap...)
 	relayPolicy := policy.relayPolicy()
 	relayPolicy.StaticRelays = append(relayPolicy.StaticRelays, relays...)
+	relayPolicy.AllowPrivateAddrs = *allowPrivateRelay
+
+	// The telemetry file is opened before the node so it is still open while the
+	// node's last events are written; defers run in reverse order.
+	var telemetry io.Writer
+	if *telemetryPath != "" {
+		f, err := os.OpenFile(*telemetryPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return fail(errOut, err)
+		}
+		defer func() { _ = f.Close() }()
+		telemetry = f
+	}
 
 	// start owns the whole node: the key, the index, the peer file and the
 	// transports all come from the same directory, so a restarted command is the
@@ -339,6 +358,7 @@ func cmdStart(ctx context.Context, out, errOut io.Writer, args []string) int {
 		Relay:           relayPolicy,
 		ArchiveMaxBytes: policy.archiveBudget(),
 		Log:             log,
+		Telemetry:       telemetry,
 	})
 	if err != nil {
 		return fail(errOut, err)

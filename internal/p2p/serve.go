@@ -25,8 +25,15 @@ func (n *Node) handleStream(s network.Stream) {
 			_ = s.Reset()
 		}
 	}()
+	id := s.Conn().RemotePeer()
+	meter := &countingWriter{w: s}
+	w := bufio.NewWriter(meter)
+	if !n.budget.openStream(id) {
+		n.reject(w, ErrTooManyStreams)
+		return
+	}
+	defer n.budget.closeStream(id)
 	r := bufio.NewReader(s)
-	w := bufio.NewWriter(s)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	for {
@@ -40,9 +47,18 @@ func (n *Node) handleStream(s network.Stream) {
 			switch {
 			case errors.Is(err, io.EOF):
 				return // the peer finished
-			case errors.Is(err, ErrFrameTooLarge), errors.Is(err, ErrMalformedFrame):
+			case errors.Is(err, ErrFrameTooLarge):
+				n.budget.countOversize()
+				n.reject(w, err)
+			case errors.Is(err, ErrMalformedFrame):
 				n.reject(w, err)
 			}
+			return
+		}
+		// Over budget ends the stream: the peer gets one protocol error frame
+		// and nothing it asked for is served.
+		if !n.budget.admitRequest(id, len(data)) {
+			n.reject(w, ErrRateLimited)
 			return
 		}
 		req, err := decodeRequest(data)
@@ -59,10 +75,25 @@ func (n *Node) handleStream(s network.Stream) {
 			n.reject(w, err)
 			return
 		}
+		before := meter.n
 		if err := writeResponse(w, resp); err != nil {
 			return
 		}
+		n.budget.chargeBytes(id, meter.n-before)
 	}
+}
+
+// countingWriter counts the bytes that reach the stream, so a response is charged
+// to the peer's byte budget as it is actually sent.
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	m, err := c.w.Write(p)
+	c.n += int64(m)
+	return m, err
 }
 
 // reject answers with an error frame and flushes it. The stream is closed

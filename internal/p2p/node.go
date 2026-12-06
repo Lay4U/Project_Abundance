@@ -99,6 +99,9 @@ type Config struct {
 	// Telemetry receives per-stage connectivity records (AutoNAT, relay
 	// reservation, DCUtR, final connection type) as JSON lines. Nil turns it off.
 	Telemetry io.Writer
+	// Limits bounds what each remote peer may ask of this node. Zero fields take
+	// the Default* values in limits.go.
+	Limits Limits
 }
 
 // Node is one abundance node on the libp2p transport: a host that serves the
@@ -119,6 +122,7 @@ type Node struct {
 	reservations map[peer.ID]relayReservation
 	resDone      chan struct{}
 	timeout      time.Duration
+	budget       *budgets
 	watch        time.Duration
 	retry        *retryTable
 	log          *slog.Logger
@@ -164,6 +168,10 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 	watch := cfg.WatchInterval
 	if watch <= 0 {
 		watch = DefaultWatchInterval
+	}
+	lim, err := cfg.Limits.resolved()
+	if err != nil {
+		return nil, err
 	}
 	addrs, err := parseAddrs(cfg.ListenAddrs)
 	if err != nil {
@@ -218,6 +226,7 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 		local:        local,
 		book:         book,
 		timeout:      timeout,
+		budget:       newBudgets(lim, time.Now),
 		watch:        watch,
 		retry:        newRetryTable(cfg.ReconnectBase, cfg.ReconnectMax),
 		log:          log,

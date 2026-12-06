@@ -26,7 +26,9 @@ def test_none_run_is_deterministic_zero_cost_and_names_the_executor(tmp_path):
     assert doc["executor"] == "exact-match-eval-v1"
     assert doc["executor_sha256"] == cli.executor_sha256()
     assert doc["total"] == 20
-    assert doc["cost"] == {"spent_micros_this_run": 0, "unknown_micros_this_run": 0, "reserved_micros_open": 0}
+    # Run-environment facts are not in the hashed result.
+    assert "cost" not in doc and "timeout_s" not in doc and "observed_cost_micros" not in doc
+    assert doc["schema"] == "abundance-worker-result/2"
 
 
 def test_paid_adapter_is_refused_without_allow_paid(tmp_path, capsys):

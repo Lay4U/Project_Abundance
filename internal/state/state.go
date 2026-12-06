@@ -185,6 +185,8 @@ type Result struct {
 	Status         string   `json:"status"`
 	ClaimEventID   string   `json:"claim_event_id,omitempty"`
 	ArtifactHashes []string `json:"artifact_hashes,omitempty"`
+	// OperatorID is the executor's self-declared operator label, when it declared one.
+	OperatorID string `json:"operator_id,omitempty"`
 	// Verification is the result-level state (see VerificationState).
 	Verification VerificationState `json:"verification"`
 	// Operators lists the distinct operator_id labels whose reproduction counted.
@@ -404,6 +406,7 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 				AuthorKey:    e.AuthorKey,
 				Status:       normalize(stringAt(e.Payload, "status"), succeededStatuses, failedStatuses, StatusSucceeded, StatusFailed, StatusUnknown),
 				ClaimEventID: soleParent(e.Parents),
+				OperatorID:   stringAt(e.Payload, "operator_id"),
 			}
 			res.ArtifactHashes = artifactHashes(e.Payload)
 			t.Results = append(t.Results, res)

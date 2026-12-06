@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Worker entry point: `python -m abundance_worker run --dataset F --config F --out F`.
+"""Worker entry point: `python -m abundance_worker run --dataset F --config F --out F [--meta F]`.
 
 The Go side writes the dataset and config into a per-task workspace, runs this
 module with a scrubbed environment, and reads the result file. Exit codes:
 0 = a result file was written (its `status` says succeeded or failed),
 2 = the job could not start (bad arguments, dataset, or config). No result file.
+
+Two files are written. --out is the result: the bytes a verifier reproduces and
+the artifact hash names. --meta (optional) is the run metadata: timeout, cost and
+other run-environment facts. It is local and unsigned, never hashed or verified.
 """
 
 from __future__ import annotations
@@ -24,12 +28,16 @@ from abundance_worker.adapters import (
     NoneAdapter,
     OllamaAdapter,
     OpenAICompatibleAdapter,
-    result_contract,
+    identity_contract,
+    run_metadata,
 )
 from abundance_worker.budget import Budget, BudgetExceeded
 from abundance_worker.scrub import OutboundBlocked, check_outbound
 
-RESULT_SCHEMA = "abundance-worker-result/1"
+# Schema 2 moved run-environment facts out of the hashed result. Schema 1 results
+# (with timeout_s and cost inside the hashed bytes) still exist and still verify.
+RESULT_SCHEMA = "abundance-worker-result/2"
+RUN_METADATA_SCHEMA = "abundance-worker-run-metadata/1"
 DEFAULT_TIMEOUT_S = 30.0
 DEFAULT_MAX_OUTPUT_TOKENS = 32
 EXECUTOR_FILE = Path(exact_match.__file__)
@@ -95,8 +103,16 @@ def _section(config: dict[str, Any], name: str) -> dict[str, Any]:
     return section
 
 
-def run_job(dataset_path: Path, config: dict[str, Any], out_path: Path) -> dict[str, Any]:
-    """Run one job and write the result file. Returns the result document."""
+def run_job(
+    dataset_path: Path,
+    config: dict[str, Any],
+    out_path: Path,
+    meta_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run one job, write the result file and, when asked, the run metadata file.
+
+    Returns the result document (the hashed part only).
+    """
     raw = dataset_path.read_bytes()
     try:
         items = exact_match.load_dataset(raw.decode("utf-8"))
@@ -121,30 +137,47 @@ def run_job(dataset_path: Path, config: dict[str, Any], out_path: Path) -> dict[
         if failure_code is not None:
             break
 
-    doc = _result_doc(adapter, timeout_s, raw, items, predictions, failure_code, budget, initial_spent)
+    doc = _result_doc(adapter, raw, items, predictions, failure_code)
     secrets = [secret] if secret else []
     try:
         check_outbound(doc, secrets=secrets)
     except OutboundBlocked as exc:
-        doc = _result_doc(adapter, timeout_s, raw, items, {}, "OUTBOUND_BLOCKED", budget, initial_spent)
+        failure_code = "OUTBOUND_BLOCKED"
+        doc = _result_doc(adapter, raw, items, {}, failure_code)
         doc["blocked_kind"] = exc.kind
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n"
-    out_path.write_bytes(text.encode("utf-8"))
+    _write_json(out_path, doc)
+    if meta_path is not None:
+        meta = {
+            "schema": RUN_METADATA_SCHEMA,
+            **run_metadata(
+                adapter,
+                timeout_s=timeout_s,
+                budget_micros=budget.limit_micros,
+                failure_code=failure_code,
+                spent_micros_this_run=budget.spent_micros - initial_spent,
+                unknown_micros_this_run=budget.unknown_micros,
+                reserved_micros_open=budget.reserved_micros,
+            ),
+        }
+        _write_json(meta_path, meta)
     return doc
+
+
+def _write_json(path: Path, doc: dict[str, Any]) -> None:
+    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":")) + "\n"
+    path.write_bytes(text.encode("utf-8"))
 
 
 def _result_doc(
     adapter: Any,
-    timeout_s: float,
     raw: bytes,
     items: list[dict[str, str]],
     predictions: dict[str, str],
     failure_code: str | None,
-    budget: Budget,
-    initial_spent: int,
 ) -> dict[str, Any]:
+    """The hashed result. Only what an independent deterministic re-run reproduces goes here."""
     doc: dict[str, Any] = {
         "schema": RESULT_SCHEMA,
         "executor": exact_match.EXECUTOR_ID,
@@ -152,23 +185,8 @@ def _result_doc(
         "adapter": adapter.name,
         "dataset_sha256": hashlib.sha256(raw).hexdigest(),
         "metric": exact_match.METRIC,
-        "cost": {
-            "spent_micros_this_run": budget.spent_micros - initial_spent,
-            "unknown_micros_this_run": budget.unknown_micros,
-            "reserved_micros_open": budget.reserved_micros,
-        },
+        **identity_contract(adapter),
     }
-    doc.update(
-        result_contract(
-            adapter,
-            timeout_s=timeout_s,
-            budget_micros=budget.limit_micros,
-            failure_code=failure_code,
-            spent_micros_this_run=budget.spent_micros - initial_spent,
-            unknown_micros_this_run=budget.unknown_micros,
-            reserved_micros_open=budget.reserved_micros,
-        )
-    )
     if failure_code is None:
         scored = exact_match.score(items, predictions)
         doc.update({"status": "succeeded", **scored})
@@ -191,12 +209,13 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--dataset", required=True, type=Path)
     run.add_argument("--config", required=True, type=Path)
     run.add_argument("--out", required=True, type=Path)
+    run.add_argument("--meta", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         config = json.loads(args.config.read_text(encoding="utf-8"))
         if not isinstance(config, dict):
             raise JobConfigError("config must be a JSON object")
-        run_job(args.dataset, config, args.out)
+        run_job(args.dataset, config, args.out, args.meta)
     except (OSError, json.JSONDecodeError, JobConfigError) as exc:
         print(f"abundance_worker: {exc}", file=sys.stderr)
         return 2

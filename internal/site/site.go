@@ -34,6 +34,10 @@ type Options struct {
 	// MaxFileBytes caps every file copied into the site (each artifact and the
 	// bundle zip). Zero means DefaultMaxFileBytes.
 	MaxFileBytes int64
+
+	// ZipLimits bounds the extraction of a bundle zip. The zero value uses the
+	// export package defaults.
+	ZipLimits export.ZipLimits
 }
 
 // Build renders the bundle at input (a directory, or a .zip made by
@@ -53,7 +57,7 @@ func BuildWithOptions(input, outDir string, opts Options) error {
 	if max < 0 {
 		return fmt.Errorf("site: MaxFileBytes must not be negative, got %d", max)
 	}
-	bundle, cleanup, err := openBundle(input)
+	bundle, cleanup, err := openBundle(input, opts.ZipLimits)
 	if err != nil {
 		return err
 	}
@@ -120,7 +124,7 @@ func bundleZipPath(input string) string {
 
 // openBundle returns a directory holding the bundle. For a zip it extracts into
 // a fresh temporary directory, which cleanup removes.
-func openBundle(input string) (string, func(), error) {
+func openBundle(input string, limits export.ZipLimits) (string, func(), error) {
 	noop := func() {}
 	if !strings.EqualFold(filepath.Ext(input), ".zip") {
 		return input, noop, nil
@@ -130,7 +134,7 @@ func openBundle(input string) (string, func(), error) {
 		return "", noop, fmt.Errorf("site: creating temporary directory: %w", err)
 	}
 	cleanup := func() { _ = os.RemoveAll(tmp) }
-	if err := export.UnzipBundle(input, tmp); err != nil {
+	if err := export.UnzipBundleWithLimits(input, tmp, limits); err != nil {
 		cleanup()
 		return "", noop, fmt.Errorf("site: %w", err)
 	}

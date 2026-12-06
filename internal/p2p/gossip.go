@@ -290,6 +290,11 @@ func (n *Node) handleAnnouncement(ctx context.Context, campaignID string, msg *p
 	if from == n.id.ID {
 		return nil // our own announcement echoed back
 	}
+	if !n.budget.admitAnnouncement(from) {
+		// Refused before decoding or pulling. The sender's next announcement, or
+		// the periodic anti-entropy sync, carries whatever this one would have said.
+		return fmt.Errorf("%w: announcement from %s dropped", ErrRateLimited, from)
+	}
 	if msg.GetTopic() != "" {
 		expected, err := TopicFor(n.cfg.NetworkID, campaignID)
 		if err == nil && msg.GetTopic() != expected {

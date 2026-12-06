@@ -33,11 +33,7 @@ class AdapterTimeout(AdapterError):
     code = "TIMEOUT"
 
 
-# Version of the result fields added by result_contract(). A reader checks it
-# before trusting the contract fields; a change to their meaning bumps it.
-OUTPUT_SCHEMA_VERSION = 1
-
-# Closed set of failure causes a result can carry. Every result has exactly one.
+# Closed set of failure causes a run can report in its run metadata. Every run has exactly one.
 FAILURE_CAUSES = ("none", "timeout", "budget_exceeded", "provider_error", "outbound_blocked")
 
 _CAUSE_BY_CODE = {
@@ -49,7 +45,20 @@ _CAUSE_BY_CODE = {
 }
 
 
-def result_contract(
+def identity_contract(adapter: Any) -> dict[str, Any]:
+    """Fields of the hashed result that name the executor's model and its declared limits.
+
+    They are reproducible: a verifier that runs the same deterministic adapter
+    writes the same values. Nothing observed at run time belongs here.
+    """
+    return {
+        "model_id": adapter.model_id,
+        "provider": adapter.provider,
+        "limits": {"max_output_tokens": adapter.max_output_tokens},
+    }
+
+
+def run_metadata(
     adapter: Any,
     *,
     timeout_s: float,
@@ -59,26 +68,25 @@ def result_contract(
     unknown_micros_this_run: int,
     reserved_micros_open: int,
 ) -> dict[str, Any]:
-    """The fields every adapter result records, whatever the adapter.
+    """Run-environment facts for the unsigned local run metadata. Never hashed.
 
     observed_cost_micros is an integer only when every cost of the run is known.
     Any unknown or still-open reservation makes it null: an unknown cost is
-    never written as 0. A run that made no paid call has a known cost of 0.
+    never written as 0. A run with no paid call has a known cost of 0.
     provider_version is null because no adapter queries a provider version.
     """
     known = unknown_micros_this_run == 0 and reserved_micros_open == 0
     return {
-        "model_id": adapter.model_id,
-        "provider": adapter.provider,
         "provider_version": None,
         "timeout_s": timeout_s,
-        "limits": {
-            "budget_micros": budget_micros,
-            "max_output_tokens": adapter.max_output_tokens,
-        },
+        "limits": {"budget_micros": budget_micros},
         "observed_cost_micros": spent_micros_this_run if known else None,
-        "output_schema_version": OUTPUT_SCHEMA_VERSION,
         "failure_cause": _CAUSE_BY_CODE[failure_code],
+        "cost": {
+            "spent_micros_this_run": spent_micros_this_run,
+            "unknown_micros_this_run": unknown_micros_this_run,
+            "reserved_micros_open": reserved_micros_open,
+        },
     }
 
 

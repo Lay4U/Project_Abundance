@@ -27,6 +27,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -98,9 +99,20 @@ type Manifest struct {
 	EventIDs       []string    `json:"event_ids"`
 	ArtifactHashes []string    `json:"artifact_hashes"`
 	Files          []FileEntry `json:"files"`
-	AuthorKey      string      `json:"author_key,omitempty"`
-	Digest         string      `json:"digest"`
-	Signature      string      `json:"signature,omitempty"`
+	// ArtifactMeta optionally describes artifacts for display (see the site
+	// package). Keys must be listed in ArtifactHashes. Absent when the bundle
+	// records none, which keeps older manifests byte-identical.
+	ArtifactMeta map[string]ArtifactMeta `json:"artifact_meta,omitempty"`
+	AuthorKey    string                  `json:"author_key,omitempty"`
+	Digest       string                  `json:"digest"`
+	Signature    string                  `json:"signature,omitempty"`
+}
+
+// ArtifactMeta is optional per-artifact display metadata. Empty fields mean
+// "not recorded". Values are validated by consumers, not trusted here.
+type ArtifactMeta struct {
+	MIME    string `json:"mime,omitempty"`
+	License string `json:"license,omitempty"`
 }
 
 // Result reports what an import did.
@@ -374,6 +386,11 @@ func ReadManifest(dir string) (Manifest, error) {
 	for _, h := range m.ArtifactHashes {
 		if len(h) != protocol.HashHexLen || !isLowerHex(h) {
 			return Manifest{}, fmt.Errorf("%w: artifact hash %q", ErrManifest, h)
+		}
+	}
+	for h := range m.ArtifactMeta {
+		if !slices.Contains(m.ArtifactHashes, h) {
+			return Manifest{}, fmt.Errorf("%w: artifact_meta names %q, which is not listed", ErrManifest, h)
 		}
 	}
 	for _, f := range m.Files {
@@ -680,6 +697,12 @@ func bundleFiles(dir string) (map[string]string, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s", ErrSymlinkEntry, rel)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%w: %s", ErrNonRegularEntry, rel)
+		}
 		if !safeRelPath(rel) {
 			return fmt.Errorf("%w: %s", ErrUnexpectedFile, rel)
 		}

@@ -44,6 +44,9 @@ func newHost(id *Identity, addrs []ma.Multiaddr, cfg Config, tel *Telemetry) (ho
 		libp2p.ResourceManager(mgrLimits),
 		libp2p.EnableRelay(),
 		libp2p.EnableHolePunching(holepunch.WithTracer(holePunchTracer{t: tel})),
+		// AutoNAT v2 reports reachability per address; the results reach the
+		// telemetry as EvtHostReachableAddrsChanged (see telemetry.go).
+		libp2p.EnableAutoNATv2(),
 	}
 	if cfg.Relay.Service {
 		// A relay serves AutoNAT dial-backs so that peers behind NAT can learn

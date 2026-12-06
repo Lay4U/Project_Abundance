@@ -72,6 +72,7 @@ func newVerifyFixture(t *testing.T) verifyFixture {
 	f.submit = bob.event(t, protocol.KindResultSubmitted, f.campaign, f.task, []string{claim.EventID}, 1700002003, map[string]any{
 		"status":          "succeeded",
 		"artifact_sha256": fixtureOutput,
+		"operator_id":     "op-alice",
 	})
 	f.base = []*protocol.Event{manifest, create, claim, f.submit}
 	return f
@@ -170,10 +171,26 @@ func TestResultVerificationStates(t *testing.T) {
 			name: "a declared conflict of interest is independence_unconfirmed",
 			extra: func(t *testing.T, f verifyFixture) []*protocol.Event {
 				p := evidencePayload("reproduced", fixtureOutput, "op-carol")
-				p["conflict_of_interest"] = "shares a lab with the executor"
+				p["conflict_of_interest"] = "employment"
 				return []*protocol.Event{f.report(t, carol, 1700002010, p)}
 			},
 			want: VerificationIndependenceUnconfirmed, wantTask: StateSubmitted, exclusions: []string{ExclusionConflict},
+		},
+		{
+			name: "a conflict value outside the closed set is refused as invalid, never read as none",
+			extra: func(t *testing.T, f verifyFixture) []*protocol.Event {
+				p := evidencePayload("reproduced", fixtureOutput, "op-carol")
+				p["conflict_of_interest"] = "shares a lab with the executor"
+				return []*protocol.Event{f.report(t, carol, 1700002010, p)}
+			},
+			want: VerificationIndependenceUnconfirmed, wantTask: StateSubmitted, exclusions: []string{ExclusionInvalidConflict},
+		},
+		{
+			name: "a verifier with the executor's operator_id is same_operator and does not count",
+			extra: func(t *testing.T, f verifyFixture) []*protocol.Event {
+				return []*protocol.Event{f.report(t, carol, 1700002010, evidencePayload("reproduced", fixtureOutput, "op-alice"))}
+			},
+			want: VerificationSubmitted, wantTask: StateSubmitted, exclusions: []string{ExclusionSameOperator},
 		},
 		{
 			name: "an input digest that differs from task.create is disputed",

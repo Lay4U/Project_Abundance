@@ -59,10 +59,23 @@ const (
 	ExclusionConflict        = "conflict_of_interest"
 	ExclusionIndependence    = "independence_unconfirmed"
 	ExclusionSameOperator    = "same_operator"
+	ExclusionInvalidConflict = "invalid_conflict_declaration"
 )
 
 // NoConflictOfInterest is the only conflict declaration that lets a verifier count.
 const NoConflictOfInterest = "none"
+
+// conflictKinds is the closed set of conflict_of_interest values a verify.report
+// may declare. A declared kind other than "none" excludes the verifier. A value
+// outside this set is not understood, so it is never treated as "no conflict".
+var conflictKinds = map[string]bool{
+	NoConflictOfInterest: true,
+	"shared_operator":    true,
+	"shared_host":        true,
+	"employment":         true,
+	"financial":          true,
+	"other":              true,
+}
 
 // resultTally is what one result's verify.report events add up to.
 type resultTally struct {
@@ -144,12 +157,18 @@ func tallyReports(t *Task, r *Result, reports []int) resultTally {
 		case digestMismatch(t, r, rep):
 			rep.Exclusion = ExclusionDigest
 			tally.disputed = true
+		case !conflictKinds[rep.ConflictOfInterest]:
+			rep.Exclusion = ExclusionInvalidConflict
+			tally.unlabeled = true
 		case rep.ConflictOfInterest != NoConflictOfInterest:
 			rep.Exclusion = ExclusionConflict
 			tally.unlabeled = true
 		case rep.OperatorID == "" || rep.IndependenceEvidence == "":
 			rep.Exclusion = ExclusionIndependence
 			tally.unlabeled = true
+		case r.OperatorID != "" && rep.OperatorID == r.OperatorID:
+			// The executor's operator verifying its own work is not independent.
+			rep.Exclusion = ExclusionSameOperator
 		case tally.operators[rep.OperatorID]:
 			rep.Exclusion = ExclusionSameOperator
 		default:

@@ -10,6 +10,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/p2p/protocol/holepunch"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 // Connectivity stages reported by Telemetry. They follow the order a node
@@ -21,6 +22,9 @@ const (
 	StageRelayReservation = "relay_reservation"
 	StageDCUtR            = "dcutr"
 	StageConnection       = "connection"
+	// StageAutoNATv2 is one line per address whose reachability AutoNAT v2 has
+	// confirmed, unconfirmed as unreachable, or left unknown.
+	StageAutoNATv2 = "autonat_v2"
 )
 
 // Connection types recorded by the connection stage.
@@ -137,25 +141,52 @@ func (n *Node) startTelemetry() {
 			})
 		},
 	})
-	sub, err := n.h.EventBus().Subscribe(new(event.EvtLocalReachabilityChanged))
-	if err != nil {
-		n.log.Debug("subscribing to reachability", "error", err)
-		return
+	for _, typ := range []any{new(event.EvtLocalReachabilityChanged), new(event.EvtHostReachableAddrsChanged)} {
+		sub, err := n.h.EventBus().Subscribe(typ)
+		if err != nil {
+			n.log.Debug("subscribing to reachability", "error", err)
+			continue
+		}
+		go n.recordReachability(sub)
 	}
-	go func() {
-		defer func() { _ = sub.Close() }()
-		for {
-			select {
-			case <-n.ctx.Done():
+}
+
+// recordReachability writes AutoNAT overall and per-address results until the
+// node closes.
+func (n *Node) recordReachability(sub event.Subscription) {
+	defer func() { _ = sub.Close() }()
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case v, ok := <-sub.Out():
+			if !ok {
 				return
-			case v, ok := <-sub.Out():
-				if !ok {
-					return
-				}
-				if e, ok := v.(event.EvtLocalReachabilityChanged); ok {
-					n.telemetry.Record(StageEvent{Stage: StageAutoNAT, Result: e.Reachability.String()})
+			}
+			switch e := v.(type) {
+			case event.EvtLocalReachabilityChanged:
+				n.telemetry.Record(StageEvent{Stage: StageAutoNAT, Result: e.Reachability.String()})
+			case event.EvtHostReachableAddrsChanged:
+				for _, ev := range addrReachabilityEvents(e) {
+					n.telemetry.Record(ev)
 				}
 			}
 		}
-	}()
+	}
+}
+
+// addrReachabilityEvents maps one AutoNAT v2 address update onto one telemetry
+// line per address. libp2p reports only public IP and DNS addresses here, so a
+// loopback or private address never appears.
+func addrReachabilityEvents(e event.EvtHostReachableAddrsChanged) []StageEvent {
+	var out []StageEvent
+	add := func(addrs []ma.Multiaddr, result string) {
+		for _, a := range addrs {
+			out = append(out, StageEvent{Stage: StageAutoNATv2, Result: result, Reason: a.String()})
+		}
+	}
+	add(e.Reachable, "reachable")
+	add(e.Unreachable, "unreachable")
+	add(e.Unknown, "unknown")
+	return out
 }

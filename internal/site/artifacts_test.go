@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -153,7 +154,10 @@ func TestBuildRefusesSymlinkedArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(target, artifact); err != nil {
-		t.Skipf("symlinks unavailable here: %v", err)
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks need privilege on this Windows host: %v", err)
+		}
+		t.Fatalf("creating symlink on %s: %v", runtime.GOOS, err)
 	}
 	out := filepath.Join(t.TempDir(), "site")
 	if err := Build(bundle, out); err == nil {

@@ -19,8 +19,12 @@ import (
 	"time"
 )
 
-// WorkerResultSchema is the schema string the Python worker writes into every result.
-const WorkerResultSchema = "abundance-worker-result/1"
+// WorkerResultSchema is the schema of the hashed result the Python worker writes.
+// Schema 1 (run facts inside the hashed bytes) is still verified; see verify.go.
+const WorkerResultSchema = "abundance-worker-result/2"
+
+// runMetadataSchema is the schema of the unsigned run metadata file.
+const runMetadataSchema = "abundance-worker-run-metadata/1"
 
 // WorkerConfig says how to start the Python worker. Python is the interpreter
 // name or path; Dir is the directory that contains the abundance_worker package.
@@ -51,6 +55,8 @@ var (
 	ErrWorkerCancelled = errors.New("contribute: worker was cancelled")
 	// ErrOutputTooLarge means the result file is larger than the consent output cap.
 	ErrOutputTooLarge = errors.New("contribute: worker result exceeds the output size limit")
+	// ErrWorkerMemoryLimit means the worker reached its memory cap (best effort, see runGuard).
+	ErrWorkerMemoryLimit = errors.New("contribute: worker reached its memory limit")
 )
 
 // workerJob is one run: the dataset bytes, the config the worker reads, the only
@@ -61,6 +67,8 @@ type workerJob struct {
 	env            map[string]string
 	timeout        time.Duration
 	maxOutputBytes int64
+	// maxMemoryBytes caps the worker tree's memory; 0 means no cap.
+	maxMemoryBytes int64
 }
 
 // secrets lists every value this job holds that must not appear in output or errors.
@@ -79,25 +87,42 @@ type costReport struct {
 	ReservedMicrosOpen   int64 `json:"reserved_micros_open"`
 }
 
-// WorkerResult is the part of the worker's result document that Go reads.
+// RunMetadata holds the run-environment facts the worker reports beside the
+// hashed result. It is local and unsigned: no verifier reproduces it.
+type RunMetadata struct {
+	Schema             string  `json:"schema"`
+	TimeoutS           float64 `json:"timeout_s"`
+	ObservedCostMicros *int64  `json:"observed_cost_micros"`
+	FailureCause       string  `json:"failure_cause"`
+	Limits             struct {
+		BudgetMicros int64 `json:"budget_micros"`
+	} `json:"limits"`
+	Cost costReport `json:"cost"`
+	// RuntimeS is the wall-clock time this node observed for the run.
+	RuntimeS float64 `json:"runtime_s"`
+}
+
+// WorkerResult is the hashed part of the worker's result document that Go reads.
+// Run holds the unsigned run metadata of the same run; it is never hashed.
 type WorkerResult struct {
-	Schema         string     `json:"schema"`
-	Executor       string     `json:"executor"`
-	ExecutorSHA256 string     `json:"executor_sha256"`
-	Adapter        string     `json:"adapter"`
-	DatasetSHA256  string     `json:"dataset_sha256"`
-	Status         string     `json:"status"`
-	FailureCode    string     `json:"failure_code"`
-	Total          int64      `json:"total"`
-	Completed      int64      `json:"completed"`
-	Correct        int64      `json:"correct"`
-	ScorePPM       int64      `json:"score_ppm"`
-	Cost           costReport `json:"cost"`
+	Schema         string      `json:"schema"`
+	Executor       string      `json:"executor"`
+	ExecutorSHA256 string      `json:"executor_sha256"`
+	Adapter        string      `json:"adapter"`
+	DatasetSHA256  string      `json:"dataset_sha256"`
+	Status         string      `json:"status"`
+	FailureCode    string      `json:"failure_code"`
+	Total          int64       `json:"total"`
+	Completed      int64       `json:"completed"`
+	Correct        int64       `json:"correct"`
+	ScorePPM       int64       `json:"score_ppm"`
+	Run            RunMetadata `json:"-"`
 }
 
 // runWorker writes the job into a private temporary workspace, runs the worker
-// as a subprocess with a scrubbed environment, and returns its parsed result
-// plus the exact bytes it wrote. The workspace is removed on return.
+// as a subprocess with a scrubbed environment, and returns its parsed result,
+// the exact hashed bytes it wrote, and (in WorkerResult.Run) the run metadata.
+// The workspace is removed on return.
 func runWorker(ctx context.Context, cfg WorkerConfig, job workerJob) (WorkerResult, []byte, error) {
 	ws, err := os.MkdirTemp("", "abundance-job-*")
 	if err != nil {
@@ -108,6 +133,7 @@ func runWorker(ctx context.Context, cfg WorkerConfig, job workerJob) (WorkerResu
 	datasetPath := filepath.Join(ws, "dataset.jsonl")
 	configPath := filepath.Join(ws, "config.json")
 	outPath := filepath.Join(ws, "result.json")
+	metaPath := filepath.Join(ws, "meta.json")
 	if err := os.WriteFile(datasetPath, job.dataset, 0o600); err != nil {
 		return WorkerResult{}, nil, fmt.Errorf("contribute: writing dataset: %w", err)
 	}
@@ -121,23 +147,43 @@ func runWorker(ctx context.Context, cfg WorkerConfig, job workerJob) (WorkerResu
 
 	jobCtx, cancel := context.WithTimeout(ctx, job.timeout)
 	defer cancel()
+	// The guard exists before the worker starts, so a cancel always has a handle to kill.
+	guard, err := newRunGuard(job.maxMemoryBytes)
+	if err != nil {
+		return WorkerResult{}, nil, fmt.Errorf("%w: %v", ErrWorkerFailed, err)
+	}
+	defer guard.close()
 	cmd := exec.CommandContext(jobCtx, cfg.Python, "-B", "-m", "abundance_worker", "run",
-		"--dataset", datasetPath, "--config", configPath, "--out", outPath)
+		"--dataset", datasetPath, "--config", configPath, "--out", outPath, "--meta", metaPath)
 	cmd.Dir = cfg.Dir
 	cmd.Env = childEnv(job.env)
 	// The worker and every child it starts are one tree: a cancel must reach all of it.
 	setProcessGroup(cmd)
-	cmd.Cancel = func() error { return killTree(cmd) }
+	cmd.Cancel = func() error { return guard.killTree(cmd) }
 	cmd.WaitDelay = killGrace
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	runErr := cmd.Run()
+	started := time.Now()
+	if err := cmd.Start(); err != nil {
+		return WorkerResult{}, nil, fmt.Errorf("%w: %v", ErrWorkerFailed, err)
+	}
+	if err := guard.attach(cmd); err != nil {
+		// Fail closed: a worker that is not limited does not run.
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return WorkerResult{}, nil, fmt.Errorf("%w: memory limit not applied: %v", ErrWorkerFailed, err)
+	}
+	runErr := cmd.Wait()
+	elapsed := time.Since(started)
 	// The parent context is checked first: a stop or Ctrl+C also cancels the job context.
 	if ctx.Err() != nil {
 		return WorkerResult{}, nil, fmt.Errorf("%w: %v", ErrWorkerCancelled, ctx.Err())
 	}
 	if errors.Is(jobCtx.Err(), context.DeadlineExceeded) {
 		return WorkerResult{}, nil, fmt.Errorf("%w after %s", ErrWorkerTimeout, job.timeout)
+	}
+	if guard.memoryLimitHit(stderr.Bytes(), runErr != nil) {
+		return WorkerResult{}, nil, fmt.Errorf("%w: cap %d bytes", ErrWorkerMemoryLimit, job.maxMemoryBytes)
 	}
 	if runErr != nil {
 		msg := scrubText(strings.TrimSpace(stderr.String()), job.secrets()...)
@@ -154,7 +200,30 @@ func runWorker(ctx context.Context, cfg WorkerConfig, job workerJob) (WorkerResu
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return WorkerResult{}, nil, fmt.Errorf("%w: result is not JSON: %v", ErrWorkerFailed, err)
 	}
+	run, err := readRunMetadata(metaPath)
+	if err != nil {
+		return WorkerResult{}, nil, err
+	}
+	run.RuntimeS = elapsed.Seconds()
+	res.Run = run
 	return res, raw, nil
+}
+
+// readRunMetadata reads the worker's run metadata. Without it the run's cost is
+// unknown, so the run is a failure rather than a result with a guessed cost.
+func readRunMetadata(path string) (RunMetadata, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return RunMetadata{}, fmt.Errorf("%w: no run metadata: %v", ErrWorkerFailed, err)
+	}
+	var run RunMetadata
+	if err := json.Unmarshal(raw, &run); err != nil {
+		return RunMetadata{}, fmt.Errorf("%w: run metadata is not JSON: %v", ErrWorkerFailed, err)
+	}
+	if run.Schema != runMetadataSchema {
+		return RunMetadata{}, fmt.Errorf("%w: unexpected run metadata schema %q", ErrWorkerFailed, run.Schema)
+	}
+	return run, nil
 }
 
 // childEnv is the only environment a worker sees: a few system variables, UTF-8
@@ -187,4 +256,9 @@ func checkResult(res WorkerResult, executorSHA, datasetSHA string) error {
 		return fmt.Errorf("contribute: worker read dataset %s, expected %s", res.DatasetSHA256, datasetSHA)
 	}
 	return nil
+}
+
+// pythonMemoryError reports whether a failed worker printed Python's MemoryError.
+func pythonMemoryError(stderr []byte, failed bool) bool {
+	return failed && bytes.Contains(stderr, []byte("MemoryError"))
 }

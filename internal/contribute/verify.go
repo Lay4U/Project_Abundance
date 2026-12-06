@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/project-abundance/abundance/internal/p2p"
@@ -88,16 +89,14 @@ func (n *Node) Verify(ctx context.Context, resultID string) (string, error) {
 	}
 
 	// The verifier spends nothing: a deterministic adapter runs with a zero budget.
-	// The re-run declares the timeout the submitted run declared, because the
-	// result bytes record it; a different declared value would never reproduce.
+	// Run-environment facts (timeout, cost) are not in the hashed bytes, so the
+	// re-run needs no copy of the submitted run's declarations.
 	config := map[string]any{"adapter": policy.AdapterNone, "budget_micros": 0, "spent_micros": 0}
-	if t, ok := declaredTimeout(original); ok {
-		config["timeout_s"] = t
-	}
 	job := workerJob{
-		dataset: dataset,
-		config:  config,
-		timeout: time.Duration(spec.MaxRuntimeSeconds) * time.Second,
+		dataset:        dataset,
+		config:         config,
+		timeout:        time.Duration(spec.MaxRuntimeSeconds) * time.Second,
+		maxMemoryBytes: int64(n.Consent.MaxMemoryMB) << 20,
 	}
 	rerun, raw, err := runWorker(ctx, n.Worker, job)
 	if err != nil {
@@ -107,9 +106,9 @@ func (n *Node) Verify(ctx context.Context, resultID string) (string, error) {
 		return "", err
 	}
 
-	verdict, reason := "disputed", "re-run artifact differs from the submitted artifact"
-	if sha256Hex(raw) == origHash && sha256Hex(original) == origHash {
-		verdict, reason = "reproduced", "re-run artifact matches the submitted artifact byte for byte"
+	verdict, reason, err := compareReproduction(original, origHash, raw)
+	if err != nil {
+		return "", err
 	}
 	if _, err := n.emit(ctx, kindVerifyReport, res.CampaignID, res.TaskID, []string{res.EventID}, map[string]any{
 		"verdict":                     verdict,
@@ -128,16 +127,72 @@ func (n *Node) Verify(ctx context.Context, resultID string) (string, error) {
 	return verdict, nil
 }
 
-// declaredTimeout reads the timeout_s a worker result recorded. Results written
-// before the contract fields existed declare none, and the second return is false.
-func declaredTimeout(artifact []byte) (float64, bool) {
+// legacyResultSchema is the schema of results written before run-environment
+// facts left the hashed bytes. Such results still verify, on their reproducible fields.
+const legacyResultSchema = "abundance-worker-result/1"
+
+// reproducibleRequired are the result fields every verifier reproduces exactly.
+var reproducibleRequired = []string{"executor", "executor_sha256", "adapter", "dataset_sha256", "status", "total", "completed", "correct", "score_ppm"}
+
+// reproducibleOptional are reproduced when the submitted artifact carries them.
+var reproducibleOptional = []string{"metric", "failure_code", "model_id", "provider"}
+
+// compareReproduction decides the verdict. The submitted artifact must hash to
+// its address (checked here). A current (schema 2) artifact must match the
+// re-run byte for byte. A legacy (schema 1) artifact is compared on the fields
+// that a deterministic re-run reproduces; its timeout and cost fields are
+// run-environment facts and are not compared.
+func compareReproduction(original []byte, origHash string, rerun []byte) (string, string, error) {
+	const disputed = "disputed"
+	if sha256Hex(original) != origHash {
+		return disputed, "submitted artifact does not match its address", nil
+	}
 	var doc struct {
-		TimeoutS *float64 `json:"timeout_s"`
+		Schema string `json:"schema"`
 	}
-	if err := json.Unmarshal(artifact, &doc); err != nil || doc.TimeoutS == nil {
-		return 0, false
+	if err := json.Unmarshal(original, &doc); err != nil {
+		return disputed, "submitted artifact is not JSON", nil
 	}
-	return *doc.TimeoutS, true
+	switch doc.Schema {
+	case WorkerResultSchema:
+		if sha256Hex(rerun) == origHash {
+			return "reproduced", "re-run artifact matches the submitted artifact byte for byte", nil
+		}
+		return disputed, "re-run artifact differs from the submitted artifact", nil
+	case legacyResultSchema:
+		same, err := sameReproducibleFields(original, rerun)
+		if err != nil {
+			return "", "", err
+		}
+		if same {
+			return "reproduced", "re-run matches every reproducible field of a schema 1 artifact (run-environment fields are not compared)", nil
+		}
+		return disputed, "re-run differs from the reproducible fields of the submitted artifact", nil
+	}
+	return disputed, fmt.Sprintf("unknown artifact schema %q", doc.Schema), nil
+}
+
+// sameReproducibleFields compares the reproducible fields of two worker results.
+// A required field must be equal in both. An optional field is compared only when the original has it.
+func sameReproducibleFields(original, rerun []byte) (bool, error) {
+	var a, b map[string]any
+	if err := json.Unmarshal(original, &a); err != nil {
+		return false, fmt.Errorf("contribute: submitted artifact: %w", err)
+	}
+	if err := json.Unmarshal(rerun, &b); err != nil {
+		return false, fmt.Errorf("contribute: re-run artifact: %w", err)
+	}
+	for _, k := range reproducibleRequired {
+		if !reflect.DeepEqual(a[k], b[k]) {
+			return false, nil
+		}
+	}
+	for _, k := range reproducibleOptional {
+		if v, ok := a[k]; ok && !reflect.DeepEqual(v, b[k]) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // authorKey is the hex author key this node signs with, or "" when the signer
