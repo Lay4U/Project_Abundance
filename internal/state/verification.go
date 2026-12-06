@@ -60,6 +60,7 @@ const (
 	ExclusionIndependence    = "independence_unconfirmed"
 	ExclusionSameOperator    = "same_operator"
 	ExclusionInvalidConflict = "invalid_conflict_declaration"
+	ExclusionUntrusted       = "untrusted_verifier"
 )
 
 // NoConflictOfInterest is the only conflict declaration that lets a verifier count.
@@ -88,15 +89,27 @@ type resultTally struct {
 // assessResults sets the verification state of every result of a task and the
 // exclusion of every report. It reads the whole report set, never arrival order:
 // reports are already sorted by event id, and each rule is a property of the set.
-func assessResults(t *Task, minimum int) {
+func assessResults(t *Task, minimum int, trusted map[string]string) {
 	index := make(map[string]int, len(t.Results))
 	for i, r := range t.Results {
 		index[r.EventID] = i
 	}
 	attached := make([][]int, len(t.Results))
+	t.UntrustedReports = 0
+	t.unattributedDispute = false
 	for ri := range t.Reports {
 		rep := &t.Reports[ri]
 		rep.Exclusion = ""
+		rep.TrustedOperator = ""
+		operator, isTrusted := trusted[rep.AuthorKey]
+		if !isTrusted {
+			// Informational only: neither a reproduction nor a dispute from an
+			// untrusted key changes any state.
+			rep.Exclusion = ExclusionUntrusted
+			t.UntrustedReports++
+			continue
+		}
+		rep.TrustedOperator = operator
 		i, ok := index[rep.ResultEventID]
 		if !ok {
 			rep.Exclusion = ExclusionUnattributed
@@ -163,16 +176,16 @@ func tallyReports(t *Task, r *Result, reports []int) resultTally {
 		case rep.ConflictOfInterest != NoConflictOfInterest:
 			rep.Exclusion = ExclusionConflict
 			tally.unlabeled = true
-		case rep.OperatorID == "" || rep.IndependenceEvidence == "":
+		case rep.TrustedOperator == "" || rep.IndependenceEvidence == "":
 			rep.Exclusion = ExclusionIndependence
 			tally.unlabeled = true
-		case r.OperatorID != "" && rep.OperatorID == r.OperatorID:
+		case r.OperatorID != "" && rep.TrustedOperator == r.OperatorID:
 			// The executor's operator verifying its own work is not independent.
 			rep.Exclusion = ExclusionSameOperator
-		case tally.operators[rep.OperatorID]:
+		case tally.operators[rep.TrustedOperator]:
 			rep.Exclusion = ExclusionSameOperator
 		default:
-			tally.operators[rep.OperatorID] = true
+			tally.operators[rep.TrustedOperator] = true
 		}
 	}
 	return tally
@@ -221,13 +234,10 @@ func digestMismatch(t *Task, r *Result, rep *Report) bool {
 	return true
 }
 
-// retractedBy reports whether a retraction covers the result: a retraction with
-// no artifact list covers every result of the task, otherwise the artifacts must overlap.
+// retractedBy reports whether an accepted retraction names an artifact of the
+// result. A retraction with no artifact list retracts nothing (it is rejected earlier).
 func retractedBy(t *Task, r *Result) bool {
 	for _, ret := range t.Retracted {
-		if len(ret.ArtifactHashes) == 0 {
-			return true
-		}
 		for _, h := range ret.ArtifactHashes {
 			for _, own := range r.ArtifactHashes {
 				if h == own {

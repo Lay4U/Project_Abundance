@@ -339,7 +339,13 @@ func isSHA256Hex(s string) bool {
 }
 
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
-	d, err := metrics.Compute(r.Context(), s.cfg.Index)
+	// Acceptance counts only reports from verifiers this node trusts (local consent).
+	consent, err := policy.Load(s.cfg.DataDir)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "reading local consent failed")
+		return
+	}
+	d, err := metrics.ComputeWith(r.Context(), s.cfg.Index, metrics.Options{TrustedVerifiers: consent.VerifierOperators()})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "computing metrics failed")
 		return

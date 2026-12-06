@@ -32,7 +32,8 @@ func executedResult(t *testing.T) (*Node, string, string, *protocol.Event) {
 func resultVerificationOf(t *testing.T, n *Node, campaignID, taskID string) state.VerificationState {
 	t.Helper()
 	view, err := state.FromIndex(context.Background(), n.Index, campaignID, state.Options{
-		ApproveCampaign: func(string) bool { return true },
+		ApproveCampaign:  func(string) bool { return true },
+		TrustedVerifiers: trustedFromIndex(t, n, campaignID),
 	})
 	if err != nil {
 		t.Fatalf("FromIndex: %v", err)

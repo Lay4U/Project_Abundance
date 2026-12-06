@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/project-abundance/abundance/internal/policy"
@@ -143,10 +144,20 @@ func (n *Node) nextTask(ctx context.Context, tried map[string]bool, sum *Summary
 		if !n.Consent.ApprovesCampaign(cid) {
 			continue
 		}
+		creator, refusal, err := n.resolveCreator(ctx, cid)
+		if err != nil {
+			return candidate{}, false, err
+		}
+		if refusal != "" {
+			sum.Skipped = append(sum.Skipped, fmt.Sprintf("%s: %s", cid, refusal))
+			continue
+		}
 		view, err := state.FromIndex(ctx, n.Index, cid, state.Options{
-			ApproveCampaign: n.Consent.ApprovesCampaign,
-			Now:             n.now(),
-			NetworkID:       n.networkID(),
+			ApproveCampaign:  n.Consent.ApprovesCampaign,
+			CampaignCreator:  creator,
+			TrustedVerifiers: n.Consent.VerifierOperators(),
+			Now:              n.now(),
+			NetworkID:        n.networkID(),
 		})
 		if err != nil {
 			return candidate{}, false, fmt.Errorf("contribute: deriving campaign state: %w", err)
@@ -155,7 +166,7 @@ func (n *Node) nextTask(ctx context.Context, tried map[string]bool, sum *Summary
 			if t.State != state.StateAvailable || tried[t.TaskID] {
 				continue
 			}
-			cand, reason := n.prepare(ctx, cid, t.TaskID)
+			cand, reason := n.prepare(ctx, cid, t.TaskID, creator)
 			if reason != "" {
 				sum.Skipped = append(sum.Skipped, fmt.Sprintf("%s: %s", t.TaskID, reason))
 				tried[t.TaskID] = true
@@ -170,8 +181,8 @@ func (n *Node) nextTask(ctx context.Context, tried map[string]bool, sum *Summary
 // prepare applies every policy check to one task and builds its worker job.
 // It returns a non-empty reason instead of an error for anything a remote task
 // could legitimately ask for and this node must refuse.
-func (n *Node) prepare(ctx context.Context, campaignID, taskID string) (candidate, string) {
-	create, err := n.findTaskCreate(ctx, campaignID, taskID)
+func (n *Node) prepare(ctx context.Context, campaignID, taskID, creator string) (candidate, string) {
+	create, err := n.findTaskCreate(ctx, campaignID, taskID, creator)
 	if err != nil {
 		return candidate{}, err.Error()
 	}
@@ -223,17 +234,19 @@ func (n *Node) hasOwnResult(ctx context.Context, campaignID, taskID string) (boo
 	return false, nil
 }
 
-func (n *Node) findTaskCreate(ctx context.Context, campaignID, taskID string) (*protocol.Event, error) {
+// findTaskCreate returns the task.create authored by the campaign creator. A
+// task.create from any other key is never a task definition (R2-H #3).
+func (n *Node) findTaskCreate(ctx context.Context, campaignID, taskID, creator string) (*protocol.Event, error) {
 	events, err := n.Index.EventsByCampaign(ctx, campaignID)
 	if err != nil {
 		return nil, fmt.Errorf("contribute: reading campaign events: %w", err)
 	}
 	for _, e := range events {
-		if e.Kind == kindTaskCreate && e.TaskID == taskID {
+		if e.Kind == kindTaskCreate && e.TaskID == taskID && e.AuthorKey == creator {
 			return e, nil
 		}
 	}
-	return nil, fmt.Errorf("contribute: no task.create for %s", taskID)
+	return nil, fmt.Errorf("contribute: no task.create from the campaign creator for %s", taskID)
 }
 
 // campaignIDs lists every campaign this index has a campaign.create for, sorted.
@@ -581,3 +594,48 @@ func sha256Hex(data []byte) string {
 // LastWorkerError returns the error of the most recent worker run, or nil. It is
 // local diagnostic state (secrets scrubbed) and is never written to events.
 func (n *Node) LastWorkerError() error { return n.lastWorkerErr }
+
+// resolveCreator returns the creator key this node trusts for an approved
+// campaign. A creator bound in consent is used as is. An id-only (legacy)
+// approval is bound to the creator found in the local index when exactly one
+// key authored a campaign.create for that id, and the binding is saved; with
+// more than one key it refuses with a message, because the id alone no longer
+// says whose campaign this node approved. A refusal is not an error.
+func (n *Node) resolveCreator(ctx context.Context, campaignID string) (creator, refusal string, err error) {
+	if key, ok := n.Consent.ApprovedCreator(campaignID); ok {
+		return key, "", nil
+	}
+	events, err := n.Index.EventsByCampaign(ctx, campaignID)
+	if err != nil {
+		return "", "", fmt.Errorf("contribute: reading campaign events: %w", err)
+	}
+	keys := map[string]bool{}
+	for _, e := range events {
+		if e.Kind == kindCampaignCreate {
+			keys[e.AuthorKey] = true
+		}
+	}
+	switch len(keys) {
+	case 0:
+		return "", "approved by id but no campaign.create is held yet", nil
+	case 1:
+		for k := range keys {
+			creator = k
+		}
+		bound := n.Consent.WithCreator(campaignID, creator)
+		if err := policy.Save(n.DataDir, bound); err != nil {
+			return "", "", fmt.Errorf("contribute: saving creator binding: %w", err)
+		}
+		n.Consent = bound
+		return creator, "", nil
+	default:
+		list := make([]string, 0, len(keys))
+		for k := range keys {
+			list = append(list, k)
+		}
+		sort.Strings(list)
+		return "", fmt.Sprintf("approved by id only, but %d different keys published a campaign.create for it (%s); "+
+			"refusing to guess whose campaign you approved. Run: abundance consent set --approve-creator %s=<creator key>",
+			len(list), strings.Join(list, ", "), campaignID), nil
+	}
+}

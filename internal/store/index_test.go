@@ -855,3 +855,80 @@ func flippedHex(in string) string {
 	}
 	return string(out)
 }
+
+func TestIngestRejectsForeignNetwork(t *testing.T) {
+	ix, _ := openIndex(t, t.TempDir())
+	_, priv, _ := testKey(t, 0x31)
+	ctx := context.Background()
+
+	foreign := mustSign(t, &protocol.Event{
+		Kind:       "campaign.create",
+		NetworkID:  "other-network",
+		CampaignID: refOf("campaign-manifest-foreign"),
+		CreatedAt:  ts(1700000001),
+		Payload:    map[string]any{"title": "elsewhere", "schema_version": 1},
+	}, priv)
+	if _, err := ix.Ingest(ctx, foreign); !errors.Is(err, ErrForeignNetwork) {
+		t.Fatalf("Ingest foreign network = %v, want ErrForeignNetwork", err)
+	}
+	if has, err := ix.Has(ctx, foreign.EventID); err != nil || has {
+		t.Fatalf("foreign event stored: has=%v err=%v", has, err)
+	}
+
+	ix.SetNetworkID("other-network")
+	if _, err := ix.Ingest(ctx, foreign); err != nil {
+		t.Fatalf("Ingest after SetNetworkID: %v", err)
+	}
+}
+
+func TestStoreArtifactMismatchLeavesCASUnchanged(t *testing.T) {
+	ix, cas := openIndex(t, t.TempDir())
+	ctx := context.Background()
+	want := Hash([]byte("declared"))
+	junk := []byte("junk bytes")
+
+	if err := ix.StoreArtifact(ctx, want, junk); !errors.Is(err, ErrArtifactHashMismatch) {
+		t.Fatalf("StoreArtifact = %v, want ErrArtifactHashMismatch", err)
+	}
+	if cas.Has(Hash(junk)) || cas.Has(want) {
+		t.Fatal("mismatching bytes left a file in the CAS")
+	}
+	var n int
+	if err := ix.DB().QueryRow(`SELECT COUNT(*) FROM artifacts`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("artifact rows = %d err=%v, want 0", n, err)
+	}
+}
+
+func TestStoreArtifactSizeCapBeforeHashing(t *testing.T) {
+	ix, cas := openIndex(t, t.TempDir())
+	big := make([]byte, MaxStoreArtifactBytes+1)
+	err := ix.StoreArtifact(context.Background(), Hash(big), big)
+	if !errors.Is(err, ErrArtifactTooLarge) {
+		t.Fatalf("StoreArtifact oversized = %v, want ErrArtifactTooLarge", err)
+	}
+	if cas.Has(Hash(big)) {
+		t.Fatal("oversized artifact was written")
+	}
+}
+
+func TestNeededArtifactsChecksPresenceOnly(t *testing.T) {
+	ix, cas := openIndex(t, t.TempDir())
+	ctx := context.Background()
+	have, _ := ix.PutArtifact(ctx, []byte("present"))
+	gone := Hash([]byte("absent"))
+	if err := ix.RegisterArtifact(ctx, gone, ArtifactMeta{Hash: gone}); err != nil {
+		t.Fatal(err)
+	}
+	// A tampered file is still "present": the full scan is VerifyArtifacts.
+	path, _ := cas.Path(have)
+	if err := os.WriteFile(path, []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	needed, err := ix.NeededArtifacts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(needed) != 1 || needed[0] != gone {
+		t.Fatalf("NeededArtifacts = %v, want only the absent hash", needed)
+	}
+}

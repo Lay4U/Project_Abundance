@@ -1,0 +1,102 @@
+# Static application security testing: gosec (Go), bandit and semgrep (Python worker).
+#
+# Gate: fails on HIGH severity (gosec -severity high, bandit -lll, semgrep ERROR).
+# Full-severity reports are recorded as artifacts for triage, not as a gate.
+#
+# Trust boundary: push to main and pull_request only, never pull_request_target,
+# no secrets, read-only token. Scanner versions are pinned.
+name: sast
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sast-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gosec:
+    name: gosec (fail on HIGH)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The only exclusion: G404 in internal/eval/stats.go. The bootstrap uses a
+      # seeded PCG on purpose so the same seed gives the same interval; see
+      # docs/verification/R2-G.md.
+      - name: Record all severities (pinned gosec v2.30.0)
+        run: |
+          go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -no-fail -fmt json -out gosec-all.json -exclude-rules='.*internal/eval/stats\.go:G404' ./...
+
+      - name: Gate on HIGH
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -quiet -exclude-rules='.*internal/eval/stats\.go:G404' ./...
+
+      - name: Upload gosec report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gosec-report
+          path: gosec-all.json
+          retention-days: 7
+          if-no-files-found: warn
+
+  python-sast:
+    name: bandit and semgrep (fail on HIGH)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned scanners
+        run: |
+          python -m pip install --disable-pip-version-check bandit==1.9.4 semgrep==1.188.0
+
+      - name: bandit, record all severities
+        run: python -m bandit -r worker -f json -o bandit-all.json || true
+
+      - name: bandit gate on HIGH
+        run: python -m bandit -r worker -lll -q
+
+      - name: semgrep gate on ERROR (HIGH), rulesets p/golang p/python p/secrets
+        env:
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          semgrep scan --metrics=off --config p/golang --config p/python --config p/secrets \
+            --severity ERROR --error --quiet .
+
+      - name: Upload bandit report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bandit-report
+          path: bandit-all.json
+          retention-days: 7
+          if-no-files-found: warn

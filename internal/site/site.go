@@ -90,7 +90,7 @@ func BuildWithOptions(input, outDir string, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("site: reading manifest: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, ManifestFile), manifestData, 0o644); err != nil {
+	if err := writeInRoot(outDir, ManifestFile, manifestData); err != nil {
 		return fmt.Errorf("site: writing %s: %w", ManifestFile, err)
 	}
 	records = append(records, jsonRecord(kindManifest, ManifestFile, manifestData))
@@ -203,4 +203,14 @@ func renderIndex(m export.Manifest, events []*protocol.Event, files []FileRecord
 	}
 	b.WriteString("</tbody>\n</table>\n</body>\n</html>\n")
 	return b.String()
+}
+
+// writeInRoot writes name under dir through os.Root, so the write cannot leave dir.
+func writeInRoot(dir, name string, data []byte) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.WriteFile(name, data, 0o644)
 }

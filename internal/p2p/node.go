@@ -133,11 +133,11 @@ type Node struct {
 	campaign map[string]*campaignWatch
 	seen     int
 
-	// pullMu serializes this node's sync exchanges. DEVELOPMENT.md §2.5 asks for
+	// pullSem (one slot) serializes this node's sync exchanges. DEVELOPMENT.md §2.5 asks for
 	// a small replication plan rather than a fan-out, and it keeps one node from
 	// writing its own SQLite from a gossip-triggered pull and a manual sync at the
 	// same moment.
-	pullMu sync.Mutex
+	pullSem chan struct{}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -161,6 +161,7 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 	if cfg.NetworkID == "" {
 		return nil, fmt.Errorf("p2p: Config.NetworkID is required and protocol.DefaultNetworkID is unset")
 	}
+	cfg.Index.SetNetworkID(cfg.NetworkID)
 	timeout := cfg.RequestTimeout
 	if timeout <= 0 {
 		timeout = DefaultRequestTimeout
@@ -224,6 +225,7 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 		h:            h,
 		index:        cfg.Index,
 		local:        local,
+		pullSem:      make(chan struct{}, 1),
 		book:         book,
 		timeout:      timeout,
 		budget:       newBudgets(lim, time.Now),
@@ -247,13 +249,14 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 			return nil, err
 		}
 		n.gossip = g
-		// A peer this node is connected to is a direct peer of every topic it
-		// joins. This node runs no peer discovery service, so the connection graph
-		// is the whole mesh: gossip reaches the peers this node already talks to,
-		// and no others.
+		// Only peers the operator configured (--peer, persisted in the peer book)
+		// become GossipSub direct peers. A direct peer skips mesh scoring, so an
+		// arbitrary inbound connection must not get that status.
 		h.Network().Notify(&network.NotifyBundle{
 			ConnectedF: func(_ network.Network, conn network.Conn) {
-				g.addDirectPeer(peer.AddrInfo{ID: conn.RemotePeer()})
+				if n.isConfiguredPeer(conn.RemotePeer()) {
+					g.addDirectPeer(peer.AddrInfo{ID: conn.RemotePeer()})
+				}
 			},
 		})
 	}
@@ -270,6 +273,11 @@ func NewNode(ctx context.Context, cfg Config) (*Node, error) {
 		_ = h.Close()
 		return nil, err
 	} else if len(relays) > 0 {
+		if n.gossip != nil {
+			for _, ri := range relays {
+				n.gossip.addDirectPeer(ri)
+			}
+		}
 		n.resDone = make(chan struct{})
 		go n.keepReservations(relays)
 	}
@@ -438,6 +446,9 @@ func (n *Node) Connect(ctx context.Context, info peer.AddrInfo) error {
 	n.retry.reset(info.ID)
 	return nil
 }
+
+// isConfiguredPeer reports whether the operator added this peer by hand.
+func (n *Node) isConfiguredPeer(id peer.ID) bool { return n.book.Info(id).ID != "" }
 
 // KnownPeers returns the persisted peer list, sorted by peer ID.
 func (n *Node) KnownPeers() []peer.AddrInfo { return n.book.All() }

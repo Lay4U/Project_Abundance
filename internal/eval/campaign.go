@@ -4,11 +4,18 @@ package eval
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+
+	"github.com/project-abundance/abundance/protocol"
 )
 
 // Manifest is campaigns/<id>/manifest.json. Files maps each public campaign
@@ -21,6 +28,9 @@ type Manifest struct {
 	License    string            `json:"license"`
 	Canary     string            `json:"canary"`
 	Files      map[string]string `json:"files"`
+	// Status records the standing of a split, for example that a held-out
+	// split is compromised. It is informational and covered by the manifest digest.
+	Status map[string]string `json:"status,omitempty"`
 }
 
 // Task is one line of dev/tasks.jsonl or heldout/tasks.jsonl. Tasks carry only
@@ -53,6 +63,8 @@ type Campaign struct {
 	DevAnswers map[string]string
 	// Commitment is the digest in heldout_answers.sha256.
 	Commitment string
+	// CommitmentScheme is CommitmentSalted or CommitmentUnsalted.
+	CommitmentScheme string
 }
 
 // Preregistration is campaigns/<id>/preregistration.json. Only the fields the
@@ -93,10 +105,14 @@ type StatisticsSpec struct {
 
 // publicFiles are the campaign files that are listed in the manifest and
 // copied into an export bundle. The held-out answers are never in this list.
+// heldout-v1-compromised/ is kept for history and is not scored.
 var publicFiles = []string{
 	"preregistration.json",
 	"PROVENANCE.json",
 	"LICENSE",
+	"README.md",
+	"heldout-v1-compromised/tasks.jsonl",
+	"heldout-v1-compromised/commitment.sha256",
 	"dev/tasks.jsonl",
 	"dev/answers.jsonl",
 	"heldout/tasks.jsonl",
@@ -190,9 +206,11 @@ func LoadCampaign(dir string) (*Campaign, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.Commitment, err = parseCommitment(commit); err != nil {
+	cm, err := parseCommitment(commit)
+	if err != nil {
 		return nil, err
 	}
+	c.Commitment, c.CommitmentScheme = cm.digest, cm.scheme
 	return c, nil
 }
 
@@ -313,29 +331,149 @@ func parseAnswers(raw []byte, s *Split) (map[string]string, error) {
 	return out, nil
 }
 
+// Commitment schemes. The salted scheme is the only one a new campaign may
+// use; the unsalted scheme is read only so an old campaign stays verifiable.
+const (
+	// CommitmentSalted is sha256(nonce || canonical answers) with a random
+	// nonce of at least MinNonceBytes bytes kept private until reveal.
+	CommitmentSalted = "salted-v2"
+	// CommitmentUnsalted is sha256 of the raw answers file. Anyone who can
+	// guess the answers can confirm the guess, so it is marked compromised.
+	CommitmentUnsalted = "unsalted (compromised)"
+	// MinNonceBytes is the shortest accepted commitment nonce.
+	MinNonceBytes = 32
+
+	saltedMarker = "commitment=" + CommitmentSalted
+)
+
+type commitment struct {
+	digest string
+	scheme string
+}
+
 // parseCommitment reads "sha256:<hex>" from the first line of the commitment.
-func parseCommitment(raw []byte) (string, error) {
+// A second field "commitment=salted-v2" selects the salted scheme; without it
+// the line is a v1 unsalted commitment.
+func parseCommitment(raw []byte) (commitment, error) {
 	lines := nonEmptyLines(raw)
 	if len(lines) == 0 {
-		return "", wrap(ErrCommitment, "empty commitment file")
+		return commitment{}, wrap(ErrCommitment, "empty commitment file")
 	}
 	first := strings.Fields(string(lines[0]))
 	if len(first) == 0 || len(first[0]) != len("sha256:")+64 || !strings.HasPrefix(first[0], "sha256:") {
-		return "", wrap(ErrCommitment, "first field is not a sha256 digest")
+		return commitment{}, wrap(ErrCommitment, "first field is not a sha256 digest")
 	}
-	return first[0], nil
+	scheme := CommitmentUnsalted
+	if len(first) > 1 && first[1] == saltedMarker {
+		scheme = CommitmentSalted
+	}
+	return commitment{digest: first[0], scheme: scheme}, nil
 }
 
-// VerifyCommitment checks that answersBytes are the answers that were
-// committed. It is the reveal check: the answers are published after scoring,
-// and anyone can confirm they match the public digest.
-func VerifyCommitment(commitmentRaw, answersBytes []byte) error {
-	want, err := parseCommitment(commitmentRaw)
+// splitReveal separates a salted reveal file into its nonce and its answer
+// lines. The nonce is the first line, {"nonce":"<hex>"}.
+func splitReveal(raw []byte) ([]byte, []byte, error) {
+	lines := nonEmptyLines(raw)
+	if len(lines) == 0 {
+		return nil, nil, wrap(ErrCommitment, "reveal file is empty")
+	}
+	var n struct {
+		Nonce string `json:"nonce"`
+	}
+	if err := strictDecode(lines[0], &n); err != nil {
+		return nil, nil, wrap(ErrCommitment, "first line of a salted reveal must be {\"nonce\":\"<hex>\"}: %v", err)
+	}
+	nonce, err := hex.DecodeString(n.Nonce)
+	if err != nil || len(nonce) < MinNonceBytes {
+		return nil, nil, wrap(ErrCommitment, "nonce must be at least %d bytes of hex", MinNonceBytes)
+	}
+	return nonce, bytes.Join(lines[1:], []byte("\n")), nil
+}
+
+// canonicalAnswers is the committed form of an answer set: one RFC 8785 line
+// per answer, ordered by task id, each ending in a newline.
+func canonicalAnswers(answers map[string]string) ([]byte, error) {
+	ids := make([]string, 0, len(answers))
+	for id := range answers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []byte
+	for _, id := range ids {
+		line, err := protocol.CanonicalBytes(map[string]any{"task_id": id, "answer": answers[id]})
+		if err != nil {
+			return nil, err
+		}
+		out = append(append(out, line...), '\n')
+	}
+	return out, nil
+}
+
+func saltedDigest(nonce, canonical []byte) string {
+	h := sha256.New()
+	h.Write(nonce)
+	h.Write(canonical)
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// CommitHeldout creates a salted commitment for a held-out answer set. It
+// returns the reveal file (nonce line, then one answer line per task) and the
+// content of heldout_answers.sha256. The caller keeps the reveal file private
+// until after scoring and publishes only the commitment.
+func CommitHeldout(answers map[string]string) (reveal, commitmentFile []byte, err error) {
+	nonce := make([]byte, MinNonceBytes)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, nil, fmt.Errorf("eval: generating nonce: %w", err)
+	}
+	canon, err := canonicalAnswers(answers)
+	if err != nil {
+		return nil, nil, err
+	}
+	reveal = append([]byte(`{"nonce":"`+hex.EncodeToString(nonce)+`"}`), '\n')
+	reveal = append(reveal, canon...)
+	line := saltedDigest(nonce, canon) + "  " + saltedMarker + " held-out answers; nonce revealed with the answers\n"
+	return reveal, []byte(line), nil
+}
+
+// VerifyCommitment checks that revealBytes are the answers that were
+// committed. It is the reveal check: the answers (and, for the salted scheme,
+// the nonce) are published after scoring, and anyone can confirm they match
+// the public digest.
+func VerifyCommitment(commitmentRaw, revealBytes []byte) error {
+	cm, err := parseCommitment(commitmentRaw)
 	if err != nil {
 		return err
 	}
-	if got := sha256Digest(answersBytes); got != want {
-		return wrap(ErrCommitment, "answers hash %s, commitment %s", digestHex(got), digestHex(want))
+	var got string
+	if cm.scheme == CommitmentSalted {
+		nonce, answerLines, err := splitReveal(revealBytes)
+		if err != nil {
+			return err
+		}
+		parsed := map[string]string{}
+		for i, line := range nonEmptyLines(answerLines) {
+			var a struct {
+				TaskID string `json:"task_id"`
+				Answer string `json:"answer"`
+			}
+			if err := strictDecode(line, &a); err != nil {
+				return wrap(ErrAnswers, "line %d: %v", i+2, err)
+			}
+			if _, dup := parsed[a.TaskID]; dup {
+				return wrap(ErrAnswers, "task %s answered twice", a.TaskID)
+			}
+			parsed[a.TaskID] = a.Answer
+		}
+		canon, err := canonicalAnswers(parsed)
+		if err != nil {
+			return wrap(ErrCommitment, "canonical answers: %v", err)
+		}
+		got = saltedDigest(nonce, canon)
+	} else {
+		got = sha256Digest(revealBytes)
+	}
+	if subtle.ConstantTimeCompare([]byte(got), []byte(cm.digest)) != 1 {
+		return wrap(ErrCommitment, "reveal hashes to %s, commitment %s (%s)", digestHex(got), digestHex(cm.digest), cm.scheme)
 	}
 	return nil
 }
@@ -355,7 +493,13 @@ func (c *Campaign) LoadHeldoutAnswers(path string) (map[string]string, []byte, e
 	if err := VerifyCommitment(commit, raw); err != nil {
 		return nil, nil, err
 	}
-	ans, err := parseAnswers(raw, c.Splits["heldout"])
+	answerLines := raw
+	if cm, err := parseCommitment(commit); err == nil && cm.scheme == CommitmentSalted {
+		if _, answerLines, err = splitReveal(raw); err != nil {
+			return nil, nil, err
+		}
+	}
+	ans, err := parseAnswers(answerLines, c.Splits["heldout"])
 	if err != nil {
 		return nil, nil, err
 	}

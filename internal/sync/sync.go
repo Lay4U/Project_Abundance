@@ -66,6 +66,21 @@ type ArtifactLocal interface {
 	StoreArtifact(ctx context.Context, hash string, data []byte) error
 }
 
+// ArtifactNeeder is the cheap form of ArtifactLocal's scan: it lists registered
+// artifacts whose bytes are absent, by presence check and without re-hashing the
+// whole store. SyncFrom prefers it over VerifyArtifacts.
+type ArtifactNeeder interface {
+	NeededArtifacts(ctx context.Context) ([]string, error)
+}
+
+// Defaults for the artifact pull of one SyncFrom call. A peer chooses which
+// artifact addresses its events reference, so the pull is capped by count and
+// by bytes; what is left over is fetched by a later round.
+const (
+	DefaultMaxArtifactsPerPull     = 256
+	DefaultMaxArtifactBytesPerPull = 64 << 20
+)
+
 // Options tunes one sync round. The zero value means the defaults.
 type Options struct {
 	// PageSize is the number of ids per Get request. Zero means DefaultPageSize.
@@ -75,6 +90,10 @@ type Options struct {
 	MaxRounds int
 	// NoArtifacts disables the artifact pull that follows the event pull.
 	NoArtifacts bool
+	// MaxArtifacts and MaxArtifactBytes cap one artifact pull. Zero means
+	// DefaultMaxArtifactsPerPull and DefaultMaxArtifactBytesPerPull.
+	MaxArtifacts     int
+	MaxArtifactBytes int64
 }
 
 // Rejection records one item the local node refused, with the reason.
@@ -111,6 +130,9 @@ type Result struct {
 	ArtifactsRejected []Rejection
 	// ArtifactsMissing lists artifacts this node needs but no peer served.
 	ArtifactsMissing []string
+	// ArtifactsDeferred counts needed artifacts left for a later round because
+	// the per-pull count or byte cap was reached.
+	ArtifactsDeferred int
 	// ArtifactsNotNeeded counts artifacts this node already had intact.
 	ArtifactsNotNeeded int
 	// Rounds is the number of request rounds used.
@@ -155,6 +177,12 @@ func SyncFrom(ctx context.Context, local Local, remote Peer, opts ...Options) (R
 	if options.MaxRounds <= 0 {
 		options.MaxRounds = DefaultMaxRounds
 	}
+	if options.MaxArtifacts <= 0 {
+		options.MaxArtifacts = DefaultMaxArtifactsPerPull
+	}
+	if options.MaxArtifactBytes <= 0 {
+		options.MaxArtifactBytes = DefaultMaxArtifactBytesPerPull
+	}
 
 	var err error
 	res := Result{}
@@ -198,9 +226,7 @@ func SyncFrom(ctx context.Context, local Local, remote Peer, opts ...Options) (R
 		// An id stays pending only while this node neither holds it (ingested or
 		// rejected in an earlier round) nor still has it buffered for ingest, so a
 		// sync never re-requests an event it already took.
-		pending := subtract(want, keysOf(fetched))
-		pending = subtract(pending, keysOfSet(have))
-		pending = subtract(pending, keysOfSet(refused))
+		pending := subtractSets(want, fetchedSet(fetched), have, refused)
 		if len(pending) == 0 {
 			break
 		}
@@ -243,10 +269,13 @@ func SyncFrom(ctx context.Context, local Local, remote Peer, opts ...Options) (R
 				// Parents the peer did not advertise are chased explicitly.
 				parents := dedupIDs(e.Parents)
 				touchedParents = append(touchedParents, parents...)
-				known := keysOfSet(have)
-				known = append(known, keysOf(fetched)...)
-				newParents := subtract(parents, known)
-				for _, p := range newParents {
+				for _, p := range parents {
+					if _, ok := have[p]; ok {
+						continue
+					}
+					if _, ok := fetched[p]; ok {
+						continue
+					}
 					if _, seen := requested[p]; !seen {
 						requested[p] = struct{}{}
 						want = append(want, p)
@@ -266,7 +295,7 @@ func SyncFrom(ctx context.Context, local Local, remote Peer, opts ...Options) (R
 		if err != nil {
 			return res, err
 		}
-		if ingested == 0 && len(subtract(subtract(subtract(want, keysOf(fetched)), keysOfSet(have)), keysOfSet(refused))) == 0 {
+		if ingested == 0 && len(subtractSets(want, fetchedSet(fetched), have, refused)) == 0 {
 			break
 		}
 	}
@@ -282,7 +311,7 @@ func SyncFrom(ctx context.Context, local Local, remote Peer, opts ...Options) (R
 	}
 
 	if !options.NoArtifacts {
-		pulled, _, err := syncArtifacts(ctx, local, remote, &res)
+		pulled, _, err := syncArtifacts(ctx, local, remote, &res, options)
 		if err != nil {
 			return res, err
 		}
@@ -357,7 +386,7 @@ func missingParents(ctx context.Context, local Local, parents []string) ([]strin
 // syncArtifacts pulls the artifacts this node's index references but cannot read
 // from its own CAS, verifies their hash, and stores them. The second result is
 // false when either side lacks artifact support.
-func syncArtifacts(ctx context.Context, local Local, remote Peer, res *Result) (int, bool, error) {
+func syncArtifacts(ctx context.Context, local Local, remote Peer, res *Result, options Options) (int, bool, error) {
 	localArt, ok := local.(ArtifactLocal)
 	if !ok {
 		return 0, false, nil
@@ -367,7 +396,13 @@ func syncArtifacts(ctx context.Context, local Local, remote Peer, res *Result) (
 		return 0, false, nil
 	}
 
-	needed, err := localArt.VerifyArtifacts(ctx)
+	var needed []string
+	var err error
+	if nd, ok := local.(ArtifactNeeder); ok {
+		needed, err = nd.NeededArtifacts(ctx)
+	} else {
+		needed, err = localArt.VerifyArtifacts(ctx)
+	}
 	if err != nil {
 		// An index without a CAS cannot store artifact bytes; that is not a
 		// sync failure, it just means artifacts stay with the peer.
@@ -385,8 +420,13 @@ func syncArtifacts(ctx context.Context, local Local, remote Peer, res *Result) (
 	res.ArtifactsNotNeeded = len(needed) - countIn(needed, remoteArt)
 
 	pulled := 0
+	var pulledBytes int64
 	for _, hash := range remoteArt {
 		if _, ok := neededSet[hash]; !ok {
+			continue
+		}
+		if pulled >= options.MaxArtifacts || pulledBytes >= options.MaxArtifactBytes {
+			res.ArtifactsDeferred++
 			continue
 		}
 		data, err := artPeer.GetArtifact(hash)
@@ -400,6 +440,7 @@ func syncArtifacts(ctx context.Context, local Local, remote Peer, res *Result) (
 		}
 		delete(neededSet, hash)
 		pulled++
+		pulledBytes += int64(len(data))
 	}
 	for hash := range neededSet {
 		res.ArtifactsMissing = append(res.ArtifactsMissing, hash)
@@ -512,10 +553,25 @@ func keysOf(m map[string]protocol.Event) []string {
 	return out
 }
 
-func keysOfSet(m map[string]struct{}) []string {
-	out := make([]string, 0, len(m))
+func fetchedSet(m map[string]protocol.Event) map[string]struct{} {
+	out := make(map[string]struct{}, len(m))
 	for k := range m {
-		out = append(out, k)
+		out[k] = struct{}{}
+	}
+	return out
+}
+
+// subtractSets returns the ids of a that are in none of the sets, by lookup.
+func subtractSets(a []string, sets ...map[string]struct{}) []string {
+	out := make([]string, 0, len(a))
+next:
+	for _, id := range a {
+		for _, s := range sets {
+			if _, ok := s[id]; ok {
+				continue next
+			}
+		}
+		out = append(out, id)
 	}
 	return out
 }

@@ -77,7 +77,16 @@ type Consent struct {
 	// AllowedAdapters lists the adapters this node may use.
 	AllowedAdapters []string `json:"allowed_adapters"`
 	// ApprovedCampaigns lists campaign ids this node's policy trusts (DEVELOPMENT.md section 6.1).
+	// A bare id is legacy: it is bound to a creator key by the node at load time
+	// (see CampaignApproval) and never trusted on the id alone.
 	ApprovedCampaigns []string `json:"approved_campaigns"`
+	// CampaignApprovals binds each approved campaign id to the key that created
+	// it. Authority comes from the signing key, not the id (R2-H #3).
+	CampaignApprovals []CampaignApproval `json:"campaign_approvals,omitempty"`
+	// TrustedVerifiers is the local list of verifier keys whose verify.report
+	// events may count toward a verification state, each with the operator label
+	// this node assigns. The label comes from here, never from the report.
+	TrustedVerifiers []TrustedVerifier `json:"trusted_verifiers,omitempty"`
 
 	// External model scope. Permits a paid, network-reaching model (openai-compatible).
 	// It is separate from the budget: a budget without this scope still spends nothing.
@@ -105,6 +114,19 @@ type Consent struct {
 
 	OpenAI *OpenAIConfig `json:"openai,omitempty"`
 	Ollama *OllamaConfig `json:"ollama,omitempty"`
+}
+
+// CampaignApproval approves one campaign id as created by one key.
+type CampaignApproval struct {
+	CampaignID string `json:"campaign_id"`
+	CreatorKey string `json:"creator_key"`
+}
+
+// TrustedVerifier is a verifier key this node trusts, with its operator label.
+// An empty Operator is trusted for signing but its independence stays unconfirmed.
+type TrustedVerifier struct {
+	Key      string `json:"key"`
+	Operator string `json:"operator,omitempty"`
 }
 
 // OpenAIConfig describes a paid chat-completions endpoint. It names where the key
@@ -180,6 +202,18 @@ func (c Consent) Validate() error {
 	if err := inRange("max_archive_gb", c.MaxArchiveGB, 0, 10_000); err != nil {
 		return err
 	}
+	for _, a := range c.CampaignApprovals {
+		if a.CampaignID == "" || !isKeyHex(a.CreatorKey) {
+			return fmt.Errorf("%w: campaign approval needs a campaign id and a 64-hex creator key", ErrConsentInvalid)
+		}
+	}
+	seen := map[string]bool{}
+	for _, v := range c.TrustedVerifiers {
+		if !isKeyHex(v.Key) || !operatorIDPattern.MatchString(v.Operator) || seen[v.Key] {
+			return fmt.Errorf("%w: trusted verifier needs a unique 64-hex key and a valid operator label", ErrConsentInvalid)
+		}
+		seen[v.Key] = true
+	}
 	for _, id := range c.AllowedExecutors {
 		if _, ok := approvedByID(id); !ok {
 			return fmt.Errorf("%w: %q", ErrUnknownExecutor, id)
@@ -222,9 +256,68 @@ func inRange(name string, v, lo, hi int) error {
 	return nil
 }
 
-// ApprovesCampaign reports whether this node's policy trusts a campaign.
+func isKeyHex(k string) bool {
+	if len(k) != 64 {
+		return false
+	}
+	for _, r := range k {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// ApprovesCampaign reports whether this node's policy lists a campaign id at all
+// (bound or legacy). It does not say who may author its tasks; use
+// ApprovedCreator for that.
 func (c Consent) ApprovesCampaign(campaignID string) bool {
+	if slices.Contains(c.ApprovedCampaigns, campaignID) {
+		return true
+	}
+	_, ok := c.ApprovedCreator(campaignID)
+	return ok
+}
+
+// ApprovedCreator returns the creator key bound to an approved campaign id.
+func (c Consent) ApprovedCreator(campaignID string) (string, bool) {
+	for _, a := range c.CampaignApprovals {
+		if a.CampaignID == campaignID {
+			return a.CreatorKey, true
+		}
+	}
+	return "", false
+}
+
+// IsLegacyApproval reports whether an id is approved by id alone, with no creator bound yet.
+func (c Consent) IsLegacyApproval(campaignID string) bool {
+	if _, bound := c.ApprovedCreator(campaignID); bound {
+		return false
+	}
 	return slices.Contains(c.ApprovedCampaigns, campaignID)
+}
+
+// WithCreator returns a copy that binds campaignID to creatorKey, replacing any
+// earlier binding for the id.
+func (c Consent) WithCreator(campaignID, creatorKey string) Consent {
+	out := c
+	out.CampaignApprovals = make([]CampaignApproval, 0, len(c.CampaignApprovals)+1)
+	for _, a := range c.CampaignApprovals {
+		if a.CampaignID != campaignID {
+			out.CampaignApprovals = append(out.CampaignApprovals, a)
+		}
+	}
+	out.CampaignApprovals = append(out.CampaignApprovals, CampaignApproval{CampaignID: campaignID, CreatorKey: creatorKey})
+	return out
+}
+
+// VerifierOperators maps each trusted verifier key to its local operator label.
+func (c Consent) VerifierOperators() map[string]string {
+	m := make(map[string]string, len(c.TrustedVerifiers))
+	for _, v := range c.TrustedVerifiers {
+		m[v.Key] = v.Operator
+	}
+	return m
 }
 
 // Load reads consent from dir. A missing file is the default policy. Fields the

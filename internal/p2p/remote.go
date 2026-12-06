@@ -170,7 +170,7 @@ func (s *syncStream) request(req Request) (Response, error) {
 	if err := writeRequest(s.writer, req); err != nil {
 		return Response{}, err
 	}
-	return readResponse(s.reader)
+	return readResponseFor(s.reader, req)
 }
 
 // withStream opens one sync stream to this peer, runs fn on it, and closes it.

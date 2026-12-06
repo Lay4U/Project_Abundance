@@ -81,7 +81,21 @@ type Dashboard struct {
 
 // Compute reads every event in ix and derives the dashboard. It is a full scan;
 // that is acceptable for the prototype index and noted in docs/STATUS.md.
+// Options carries local trust settings into the dashboard.
+type Options struct {
+	// TrustedVerifiers maps a verifier key to the operator label this node gives
+	// it. Verification reports from other keys do not count toward acceptance.
+	TrustedVerifiers map[string]string
+}
+
+// Compute builds the dashboard with no trusted verifiers, so no result counts as
+// accepted by independent verification.
 func Compute(ctx context.Context, ix *store.Index) (Dashboard, error) {
+	return ComputeWith(ctx, ix, Options{})
+}
+
+// ComputeWith builds the dashboard using the node's local trust settings.
+func ComputeWith(ctx context.Context, ix *store.Index, opts Options) (Dashboard, error) {
 	ids, err := ix.HaveIDs(ctx)
 	if err != nil {
 		return Dashboard{}, fmt.Errorf("metrics: listing events: %w", err)
@@ -150,7 +164,7 @@ func Compute(ctx context.Context, ix *store.Index) (Dashboard, error) {
 		v := float64(costMicros) / 1e6
 		d.KnownAPICostUSD = &v
 	}
-	d.AcceptedUniqueResults = acceptedUnique(byCampaign)
+	d.AcceptedUniqueResults = acceptedUnique(byCampaign, opts.TrustedVerifiers)
 	if ix.CAS() != nil {
 		n, err := countAvailableArtifacts(ctx, ix)
 		if err != nil {
@@ -163,10 +177,10 @@ func Compute(ctx context.Context, ix *store.Index) (Dashboard, error) {
 
 // acceptedUnique sums the results that the policy view of each campaign accepts.
 // It returns nil (unmeasured) when any campaign's policy cannot be derived.
-func acceptedUnique(byCampaign map[string][]*protocol.Event) *int64 {
+func acceptedUnique(byCampaign map[string][]*protocol.Event, trusted map[string]string) *int64 {
 	var total int64
 	for campaignID, events := range byCampaign {
-		view, err := state.Derive(campaignID, events, state.Options{})
+		view, err := state.Derive(campaignID, events, state.Options{TrustedVerifiers: trusted})
 		if err != nil {
 			return nil
 		}

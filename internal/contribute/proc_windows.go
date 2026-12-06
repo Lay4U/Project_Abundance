@@ -6,7 +6,6 @@ package contribute
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -54,7 +53,7 @@ func newRunGuard(maxMemoryBytes int64) (*runGuard, error) {
 // attach assigns the started worker to the job. A worker that is not in the job
 // is not limited, so a failure here fails the run (the caller kills the worker).
 func (g *runGuard) attach(cmd *exec.Cmd) error {
-	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid&0x7FFFFFFF))
 	if err != nil {
 		return fmt.Errorf("open worker process: %w", err)
 	}
@@ -89,7 +88,7 @@ func (g *runGuard) memoryLimitHit(stderr []byte, failed bool) bool {
 		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
 		return false
 	}
-	return int64(info.PeakJobMemoryUsed) >= g.maxMemory
+	return uint64(info.PeakJobMemoryUsed) >= uint64(g.maxMemory)
 }
 
 // close releases the job handle. KILL_ON_JOB_CLOSE ends any member still running.
@@ -100,8 +99,8 @@ func (g *runGuard) close() {
 // taskkillTree ends a process and its children by parent id (fallback path only).
 func taskkillTree(pid int) error {
 	taskkill := "taskkill"
-	if root := os.Getenv("SYSTEMROOT"); root != "" {
-		taskkill = filepath.Join(root, "System32", "taskkill.exe")
+	if dir, err := windows.GetSystemDirectory(); err == nil {
+		taskkill = filepath.Join(dir, "taskkill.exe")
 	}
 	return exec.Command(taskkill, "/T", "/F", "/PID", strconv.Itoa(pid)).Run()
 }

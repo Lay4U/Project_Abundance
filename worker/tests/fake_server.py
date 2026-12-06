@@ -28,9 +28,18 @@ class FakeProvider:
                 data = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
+                if "__location__" in payload:  # lets a test answer with a redirect
+                    self.send_header("Location", payload["__location__"])
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+            def do_GET(self) -> None:  # noqa: N802 - record it: a followed redirect may arrive as GET
+                provider.requests.append({"path": self.path, "body": None, "method": "GET"})
+                provider.headers.append({k: v for k, v in self.headers.items()})
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return

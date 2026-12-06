@@ -89,26 +89,31 @@ func LoadSubmissions(dir string) (*SubmissionSet, error) {
 	s.Origin = o.Origin
 	s.Files["origin.json"] = raw
 
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("eval: opening submissions: %w", err)
+	}
+	defer root.Close()
+	// The walk runs inside os.Root, so a path cannot leave dir. Entries that are
+	// not regular files (symlinks included) are refused, never followed.
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			return nil
 		}
-		rel, err := filepath.Rel(dir, p)
-		if err != nil {
-			return err
+		if !d.Type().IsRegular() {
+			return wrap(ErrSchema, "submissions entry %s is not a regular file", p)
 		}
-		rel = filepath.ToSlash(rel)
-		if rel == "origin.json" {
+		if p == "origin.json" {
 			return nil
 		}
-		body, err := os.ReadFile(p)
+		body, err := fs.ReadFile(root.FS(), p)
 		if err != nil {
 			return err
 		}
-		s.Files[rel] = body
+		s.Files[p] = body
 		return nil
 	})
 	if err != nil {

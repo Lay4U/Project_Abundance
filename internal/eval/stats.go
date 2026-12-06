@@ -70,7 +70,7 @@ func McNemarExact(b, c int64) *big.Rat {
 		total.Add(total, new(big.Int).Binomial(m, i))
 	}
 	num := new(big.Int).Mul(total, big.NewInt(2))
-	den := new(big.Int).Lsh(big.NewInt(1), uint(m))
+	den := new(big.Int).Exp(big.NewInt(2), big.NewInt(m), nil)
 	if num.Cmp(den) > 0 {
 		num = den
 	}

@@ -71,6 +71,7 @@ func consentSet(out, errOut io.Writer, args []string) int {
 	priceOut := fs.Float64("openai-price-out", 0, "USD per million output tokens")
 	openaiKeyFile := fs.String("openai-key-file", "", "local file holding the API key (mode 0600, or a Windows ACL private to you)")
 	scope := registerScopeFlags(fs)
+	trust := registerTrustFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -118,6 +119,9 @@ func consentSet(out, errOut io.Writer, args []string) int {
 		}
 	}
 	scope.apply(&c, set)
+	if err := trust.apply(&c, set); err != nil {
+		return fail(errOut, err)
+	}
 	if set["openai-url"] || set["openai-model"] || set["openai-key-env"] || set["openai-key-file"] || set["openai-price-in"] || set["openai-price-out"] {
 		if c.OpenAI == nil {
 			c.OpenAI = &policy.OpenAIConfig{}

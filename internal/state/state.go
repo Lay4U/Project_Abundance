@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -161,7 +162,34 @@ type Options struct {
 	// distinct operators must each have a confirmed-independent reproduction. Zero
 	// means DefaultMinIndependentReproductions.
 	MinIndependentReproductions int
+
+	// CampaignCreator is the key this node accepts as the campaign's creator
+	// (from local consent). Empty means the author of the lowest-event-id
+	// campaign.create. Only the creator's campaign.create and task.create count.
+	CampaignCreator string
+
+	// TrustedVerifiers maps verifier keys this node trusts to the operator label
+	// it assigns them. A verify.report counts toward a verification state only
+	// when signed by one of these keys; the operator label is the one here, never
+	// the self-declared payload field. Nil or empty trusts nobody.
+	TrustedVerifiers map[string]string
 }
+
+// IgnoredEvent is an event that verified but was not allowed to affect the view
+// (wrong author for its kind). It is kept for display, never an error.
+type IgnoredEvent struct {
+	EventID   string `json:"event_id"`
+	Kind      string `json:"kind"`
+	AuthorKey string `json:"author_key"`
+	Reason    string `json:"reason"`
+}
+
+// Claim limits: a claim cannot hold a task longer than the task's own runtime
+// plus ClaimSlack, whatever expires_at it declares.
+const (
+	ClaimSlack           = 2 * time.Minute
+	defaultClaimRuntimeS = 24 * 60 * 60
+)
 
 // Claim is one retained task.claim event.
 type Claim struct {
@@ -176,6 +204,8 @@ type Claim struct {
 	ExpiresAt string `json:"expires_at,omitempty"`
 	// Expired reports whether this claim's expiry was already past at Options.Now.
 	Expired bool `json:"expired,omitempty"`
+
+	createdAt time.Time
 }
 
 // Result is one retained result.submitted event. §6.3 keeps duplicate results.
@@ -210,6 +240,9 @@ type Report struct {
 	OperatorID           string `json:"operator_id,omitempty"`
 	IndependenceEvidence string `json:"independence_evidence,omitempty"`
 	ConflictOfInterest   string `json:"conflict_of_interest,omitempty"`
+	// TrustedOperator is the operator label the local trust list assigns to the
+	// signing key. Empty for an untrusted key or a trusted key with no label.
+	TrustedOperator string `json:"trusted_operator,omitempty"`
 	// Exclusion says why this report does not count toward acceptance; empty
 	// when it counted. The report itself is always kept.
 	Exclusion string `json:"exclusion,omitempty"`
@@ -264,6 +297,11 @@ type Task struct {
 	InputDigest     string `json:"input_digest,omitempty"`
 	EvaluatorDigest string `json:"evaluator_digest,omitempty"`
 
+	// UntrustedReports counts verify.report events signed by keys not on the local
+	// trust list. They are shown but never change a verification state.
+	UntrustedReports int `json:"untrusted_reports"`
+
+	maxRuntimeS int
 	// unattributedDispute is set when a dispute names no result of this task; a
 	// dispute always makes the task visible as DISPUTED.
 	unattributedDispute bool
@@ -278,26 +316,31 @@ type Campaign struct {
 	EventID    string    `json:"event_id"`
 	State      TaskState `json:"state"` // PROPOSED or POLICY_APPROVED
 	Approved   bool      `json:"approved"`
+	CreatorKey string    `json:"creator_key,omitempty"`
 }
 
 // View is the derived state of one campaign.
 type View struct {
-	NetworkID  string    `json:"network_id"`
-	CampaignID string    `json:"campaign_id"`
-	Campaign   Campaign  `json:"campaign"`
-	Tasks      []Task    `json:"tasks,omitempty"`
-	Stats      ViewStats `json:"stats"`
+	NetworkID  string   `json:"network_id"`
+	CampaignID string   `json:"campaign_id"`
+	Campaign   Campaign `json:"campaign"`
+	Tasks      []Task   `json:"tasks,omitempty"`
+	// Ignored lists verified events that were not allowed to act (R2-H #3).
+	Ignored []IgnoredEvent `json:"ignored,omitempty"`
+	Stats   ViewStats      `json:"stats"`
 }
 
 // ViewStats summarizes the view for `status`-style reporting.
 type ViewStats struct {
-	Tasks      int            `json:"tasks"`
-	ByState    map[string]int `json:"by_state"`
-	Claims     int            `json:"claims"`
-	Results    int            `json:"results"`
-	Reports    int            `json:"reports"`
-	Retracted  int            `json:"retracted"`
-	Duplicated int            `json:"duplicate_execution"`
+	Tasks     int            `json:"tasks"`
+	ByState   map[string]int `json:"by_state"`
+	Claims    int            `json:"claims"`
+	Results   int            `json:"results"`
+	Reports   int            `json:"reports"`
+	Retracted int            `json:"retracted"`
+	// UntrustedReports totals verify.report events from keys outside the trust list.
+	UntrustedReports int `json:"untrusted_reports"`
+	Duplicated       int `json:"duplicate_execution"`
 	// Accepted counts results whose verification is reproduced under the policy.
 	Accepted int `json:"accepted_results"`
 	// MissingTaskCreate lists tasks the view has evidence for whose task.create
@@ -361,7 +404,19 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 	}
 	sort.Strings(ids)
 
+	creator := opts.CampaignCreator
+	if creator == "" {
+		for _, id := range ids {
+			if e := byID[id]; e.Kind == protocol.KindCampaignCreate {
+				creator = e.AuthorKey
+				break
+			}
+		}
+	}
 	view := &View{NetworkID: networkID, CampaignID: campaignID}
+	ignore := func(e *protocol.Event, reason string) {
+		view.Ignored = append(view.Ignored, IgnoredEvent{EventID: e.EventID, Kind: e.Kind, AuthorKey: e.AuthorKey, Reason: reason})
+	}
 	tasks := make(map[string]*Task)
 	taskOf := func(id string) *Task {
 		t, ok := tasks[id]
@@ -379,13 +434,23 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 		e := byID[id]
 		switch e.Kind {
 		case protocol.KindCampaignCreate:
-			if view.Campaign.EventID != "" && view.Campaign.EventID != id {
-				return nil, fmt.Errorf("%w: campaign %s has more than one campaign.create (%s and %s)",
-					ErrNoCampaignCreate, campaignID, view.Campaign.EventID, id)
+			switch {
+			case e.AuthorKey != creator:
+				ignore(e, "campaign.create from a key that is not the campaign creator")
+			case view.Campaign.EventID != "":
+				ignore(e, "second campaign.create from the creator")
+			default:
+				view.Campaign = Campaign{CampaignID: campaignID, EventID: id, State: StateProposed, CreatorKey: creator}
 			}
-			view.Campaign = Campaign{CampaignID: campaignID, EventID: id, State: StateProposed}
 		case protocol.KindTaskCreate:
+			if e.AuthorKey != creator {
+				ignore(e, "task.create from a key that is not the campaign creator")
+				continue
+			}
 			t := taskOf(e.TaskID)
+			if n := intAt(e.Payload, "max_runtime_seconds"); n > t.maxRuntimeS {
+				t.maxRuntimeS = n
+			}
 			setExpectations(t, e)
 			t.HasTaskCreate = true
 			t.CreatedAt = e.CreatedAt
@@ -393,10 +458,8 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 			t := taskOf(e.TaskID)
 			claim := Claim{EventID: id, AuthorKey: e.AuthorKey, WorkerKey: stringAt(e.Payload, "worker_key")}
 			claim.ExpiresAt = expiresAt(e.Payload)
-			if claim.ExpiresAt != "" && !opts.Now.IsZero() {
-				if exp, err := protocol.ParseTimestamp(claim.ExpiresAt); err == nil && !opts.Now.UTC().Before(exp) {
-					claim.Expired = true
-				}
+			if created, err := protocol.ParseTimestamp(e.CreatedAt); err == nil {
+				claim.createdAt = created
 			}
 			t.Claims = append(t.Claims, claim)
 		case protocol.KindResultSubmitted:
@@ -457,16 +520,24 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 		minimum = DefaultMinIndependentReproductions
 	}
 	for _, t := range tasks {
+		for i := range t.Claims {
+			t.Claims[i].Expired = claimExpired(t, t.Claims[i], opts.Now)
+		}
 		t.Claims = sortClaims(t.Claims)
 		t.Results = sortResults(t.Results)
 		t.Reports = sortReports(t.Reports)
 		t.Retracted = sortRetractions(t.Retracted)
-		assessResults(t, minimum)
+		t.Retracted = acceptRetractions(t, creator, func(r Retraction, reason string) {
+			view.Ignored = append(view.Ignored, IgnoredEvent{EventID: r.EventID, Kind: protocol.KindArtifactRetracted, AuthorKey: r.AuthorKey, Reason: reason})
+		})
+		assessResults(t, minimum, opts.TrustedVerifiers)
 		t.State = resolve(t, published, opts)
 		t.ClaimAuthors = distinctAuthors(t.Claims)
 		t.DuplicateExecution = t.ClaimAuthors > 1 || len(t.Results) > 1
 		t.ReproductionGoalMet = t.IndependentReproductions >= minimum
 	}
+
+	sort.Slice(view.Ignored, func(i, j int) bool { return view.Ignored[i].EventID < view.Ignored[j].EventID })
 
 	// Task order is by task id, so the view is a function of the event set.
 	for id := range tasks {
@@ -485,6 +556,7 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 		view.Stats.Accepted += acceptedResults(t)
 		view.Stats.Reports += len(t.Reports)
 		view.Stats.Retracted += len(t.Retracted)
+		view.Stats.UntrustedReports += t.UntrustedReports
 		if t.DuplicateExecution {
 			view.Stats.Duplicated++
 		}
@@ -493,6 +565,61 @@ func Derive(campaignID string, events []*protocol.Event, opts Options) (*View, e
 		}
 	}
 	return view, nil
+}
+
+// claimExpired applies the claim cap: a claim never holds a task past its
+// created_at plus the task's runtime plus ClaimSlack, whatever expires_at says
+// (or omits). A claim dated more than ClaimSlack in the future holds nothing.
+func claimExpired(t *Task, c Claim, now time.Time) bool {
+	if now.IsZero() || c.createdAt.IsZero() {
+		return false
+	}
+	now = now.UTC()
+	if c.createdAt.After(now.Add(ClaimSlack)) {
+		return true
+	}
+	runtime := t.maxRuntimeS
+	if runtime <= 0 || runtime > defaultClaimRuntimeS {
+		runtime = defaultClaimRuntimeS
+	}
+	exp := c.createdAt.Add(time.Duration(runtime)*time.Second + ClaimSlack)
+	if c.ExpiresAt != "" {
+		if declared, err := protocol.ParseTimestamp(c.ExpiresAt); err == nil && declared.Before(exp) {
+			exp = declared
+		}
+	}
+	return !now.Before(exp)
+}
+
+// acceptRetractions keeps only retractions that name artifacts and come from
+// the campaign creator or from the author of a result holding one of them.
+func acceptRetractions(t *Task, creator string, reject func(Retraction, string)) []Retraction {
+	var kept []Retraction
+	for _, ret := range t.Retracted {
+		switch {
+		case len(ret.ArtifactHashes) == 0:
+			reject(ret, "retraction names no artifacts")
+		case ret.AuthorKey == creator || retractsOwnResult(t, ret):
+			kept = append(kept, ret)
+		default:
+			reject(ret, "retraction from a key that is neither the campaign creator nor the result author")
+		}
+	}
+	return kept
+}
+
+func retractsOwnResult(t *Task, ret Retraction) bool {
+	for _, r := range t.Results {
+		if r.AuthorKey != ret.AuthorKey {
+			continue
+		}
+		for _, h := range ret.ArtifactHashes {
+			if slices.Contains(r.ArtifactHashes, h) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // resolve computes a task's state from the whole event evidence set, in fixed
@@ -619,6 +746,7 @@ func taskMaps(ts []Task) []any {
 			"duplicate_execution":       t.DuplicateExecution,
 			"independent_reproductions": t.IndependentReproductions,
 			"reproduction_goal_met":     t.ReproductionGoalMet,
+			"untrusted_reports":         t.UntrustedReports,
 			"claims":                    claimMaps(t.Claims),
 			"results":                   resultMaps(t.Results),
 			"reports":                   reportMaps(t.Reports),
@@ -682,6 +810,7 @@ func reportMaps(rs []Report) []any {
 			"independence_evidence":       r.IndependenceEvidence,
 			"conflict_of_interest":        r.ConflictOfInterest,
 			"exclusion":                   r.Exclusion,
+			"trusted_operator":            r.TrustedOperator,
 		} {
 			if v != "" {
 				m[k] = v
@@ -751,6 +880,7 @@ func statsMap(s ViewStats) map[string]any {
 		"retracted":           s.Retracted,
 		"duplicate_execution": s.Duplicated,
 		"accepted_results":    s.Accepted,
+		"untrusted_reports":   s.UntrustedReports,
 	}
 	if len(s.MissingTaskCreate) > 0 {
 		m["missing_task_create"] = stringsToAny(s.MissingTaskCreate)

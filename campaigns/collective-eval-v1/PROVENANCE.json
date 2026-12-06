@@ -1,10 +1,11 @@
 {
   "campaign_id": "collective-eval-v1",
   "synthetic": true,
-  "source": "Written by the Project Abundance author. Tasks are generated from fixed Python expressions (arithmetic, boolean logic, substring counting) with gold answers computed by Python. No third-party data, no scraped data, no personal data.",
+  "source": "Written by the Project Abundance author. Tasks are generated from fixed Python expressions (arithmetic, boolean logic, substring counting) with gold answers computed by Python. No third-party data, no scraped data, no personal data. Held-out v2 (2026-12-06): 24 short reading tasks written by the project author with a throwaway random generator for names and numbers; the generator seed was not kept and no third-party text is used. Held-out v1 is compromised and kept for history.",
   "license": "CC0-1.0",
   "license_text": "LICENSE",
   "contains_secrets_or_personal_data": false,
   "model_outputs": "NOT RUN. Submissions under submissions/ are deterministic synthetic fixtures, not model outputs.",
-  "reviewed_by": "project author (self-review only; no independent review)"
+  "reviewed_by": "project author (self-review only; no independent review)",
+  "heldout_v1_status": "compromised"
 }

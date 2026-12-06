@@ -27,6 +27,9 @@ type ledger struct {
 	t   *testing.T
 	ix  *store.Index
 	seq int64
+	// trust plays a node that trusts every verify.report signer, labelled with the
+	// operator it declared. The tests here are about the independence rules.
+	trust map[string]string
 }
 
 func openLedger(t *testing.T) *ledger {
@@ -42,7 +45,7 @@ func openLedger(t *testing.T) *ledger {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ix.Close() })
-	return &ledger{t: t, ix: ix}
+	return &ledger{t: t, ix: ix, trust: map[string]string{}}
 }
 
 // add signs e with the key of seed and stores it. The campaign is fixed; the
@@ -65,6 +68,12 @@ func (l *ledger) add(seed byte, e *protocol.Event, taskID string, parents ...str
 	}
 	if _, err := l.ix.Ingest(context.Background(), signed); err != nil {
 		l.t.Fatal(err)
+	}
+	if signed.Kind == protocol.KindVerifyReport {
+		if _, seen := l.trust[signed.AuthorKey]; !seen {
+			op, _ := signed.Payload["operator_id"].(string)
+			l.trust[signed.AuthorKey] = op
+		}
 	}
 	return signed
 }
@@ -238,12 +247,20 @@ func TestAcceptedCountsOnlyPolicySatisfyingResults(t *testing.T) {
 			result := l.add(submitter, resultEvent("succeeded", 0, 0), testTask, task.EventID)
 			tc.reports(l, submitter, result)
 
-			d, err := Compute(context.Background(), l.ix)
+			d, err := ComputeWith(context.Background(), l.ix, Options{TrustedVerifiers: l.trust})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if d.AcceptedUniqueResults == nil || *d.AcceptedUniqueResults != tc.want {
 				t.Fatalf("accepted_unique_results = %v, want %d", d.AcceptedUniqueResults, tc.want)
+			}
+			// With no trusted verifiers nothing is accepted, whatever the reports say.
+			untrusted, err := Compute(context.Background(), l.ix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if untrusted.AcceptedUniqueResults == nil || *untrusted.AcceptedUniqueResults != 0 {
+				t.Fatalf("accepted with an empty trust list = %v, want 0", untrusted.AcceptedUniqueResults)
 			}
 		})
 	}

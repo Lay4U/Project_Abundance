@@ -230,7 +230,7 @@ func TestDeriveFollowsTheDocumentedChain(t *testing.T) {
 	})
 	report := carol.event(t, protocol.KindVerifyReport, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001004, evidencePayload("reproduced", chainOutput, "op-carol"))
 	report2 := dave.event(t, protocol.KindVerifyReport, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001005, evidencePayload("reproduced", chainOutput, "op-dave"))
-	retract := alice.event(t, protocol.KindArtifactRetracted, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001006, map[string]any{"reason": "policy_violation"})
+	retract := alice.event(t, protocol.KindArtifactRetracted, campaignID, refOf("task-chain"), []string{submit.EventID}, 1700001006, map[string]any{"reason": "policy_violation", "artifact_sha256": chainOutput})
 	prefixes := []*protocol.Event{manifest, create, claim, submit, report, report2, retract}
 
 	cases := []struct {
@@ -259,7 +259,7 @@ func TestDeriveFollowsTheDocumentedChain(t *testing.T) {
 		if tc.approve {
 			approve = approved(campaignID)
 		}
-		v, err := Derive(campaignID, events, Options{ApproveCampaign: approve})
+		v, err := Derive(campaignID, events, Options{TrustedVerifiers: trustReporters(events), ApproveCampaign: approve})
 		if err != nil {
 			t.Fatalf("%s: Derive: %v", tc.name, err)
 		}
@@ -285,7 +285,7 @@ func TestDeriveFollowsTheDocumentedChain(t *testing.T) {
 // work and independent reproduction visible instead of hidden.
 func TestDeriveReportsTheDocumentedStates(t *testing.T) {
 	f := newFlow(t)
-	v, err := Derive(f.campaignID, f.events, Options{ApproveCampaign: approved(f.campaignID)})
+	v, err := Derive(f.campaignID, f.events, Options{TrustedVerifiers: trustReporters(f.events), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -390,7 +390,7 @@ func reproClaimID(f flow) string {
 // partition or a race may run a task twice and both runs must stay visible.
 func TestConcurrentClaimsAndDuplicateResultsAreKept(t *testing.T) {
 	f := newFlow(t)
-	v, err := Derive(f.campaignID, f.events, Options{ApproveCampaign: approved(f.campaignID)})
+	v, err := Derive(f.campaignID, f.events, Options{TrustedVerifiers: trustReporters(f.events), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -427,7 +427,7 @@ func TestConcurrentClaimsAndDuplicateResultsAreKept(t *testing.T) {
 	// A third claim from an author that already claimed is still retained, but it
 	// adds no independence: distinct authors stay 2.
 	again := bob.event(t, protocol.KindTaskClaim, f.campaignID, f.tasks["contended"], []string{reproClaimID(f)}, 1700000099, map[string]any{"worker_key": bob.key})
-	v2, err := Derive(f.campaignID, withExtra(f, again), Options{ApproveCampaign: approved(f.campaignID)})
+	v2, err := Derive(f.campaignID, withExtra(f, again), Options{TrustedVerifiers: trustReporters(withExtra(f, again)), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive with a repeated claim: %v", err)
 	}
@@ -449,7 +449,7 @@ func TestDerivedViewIsIndependentOfEventArrivalOrder(t *testing.T) {
 	f := newFlow(t)
 	policy := approved(f.campaignID)
 
-	reference, err := Derive(f.campaignID, f.events, Options{ApproveCampaign: policy})
+	reference, err := Derive(f.campaignID, f.events, Options{TrustedVerifiers: trustReporters(f.events), ApproveCampaign: policy})
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestDerivedViewIsIndependentOfEventArrivalOrder(t *testing.T) {
 	for trial := 0; trial < 200; trial++ {
 		shuffled := append([]*protocol.Event{}, f.events...)
 		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
-		v, err := Derive(f.campaignID, shuffled, Options{ApproveCampaign: policy})
+		v, err := Derive(f.campaignID, shuffled, Options{TrustedVerifiers: trustReporters(shuffled), ApproveCampaign: policy})
 		if err != nil {
 			t.Fatalf("trial %d: Derive: %v", trial, err)
 		}
@@ -483,7 +483,7 @@ func TestDerivedViewIsIndependentOfEventArrivalOrder(t *testing.T) {
 	for i := range f.events {
 		reversed[i] = f.events[len(f.events)-1-i]
 	}
-	v, err := Derive(f.campaignID, reversed, Options{ApproveCampaign: policy})
+	v, err := Derive(f.campaignID, reversed, Options{TrustedVerifiers: trustReporters(reversed), ApproveCampaign: policy})
 	if err != nil {
 		t.Fatalf("reversed Derive: %v", err)
 	}
@@ -498,7 +498,7 @@ func TestDerivedViewIsIndependentOfEventArrivalOrder(t *testing.T) {
 	// Duplicate deliveries of the same event, which is what repeated gossip
 	// produces, must not change the view either.
 	dup := withExtra(f, f.events[len(f.events)/2], f.events[0], f.events[len(f.events)/2])
-	vDup, err := Derive(f.campaignID, dup, Options{ApproveCampaign: policy})
+	vDup, err := Derive(f.campaignID, dup, Options{TrustedVerifiers: trustReporters(dup), ApproveCampaign: policy})
 	if err != nil {
 		t.Fatalf("Derive with duplicate deliveries: %v", err)
 	}
@@ -538,7 +538,7 @@ func TestClaimExpiryIsAHintNotALock(t *testing.T) {
 	repro := f.tasks["reproduced"]
 
 	// The fixture's claim on the reproduced task expires at 1700000600.
-	before, err := Derive(f.campaignID, f.events, Options{
+	before, err := Derive(f.campaignID, f.events, Options{TrustedVerifiers: trustReporters(f.events),
 		ApproveCampaign: approved(f.campaignID),
 		Now:             time.Unix(1700000500, 0).UTC(),
 	})
@@ -553,7 +553,7 @@ func TestClaimExpiryIsAHintNotALock(t *testing.T) {
 		t.Errorf("claim is Expired before its expiry time")
 	}
 
-	after, err := Derive(f.campaignID, f.events, Options{
+	after, err := Derive(f.campaignID, f.events, Options{TrustedVerifiers: trustReporters(f.events),
 		ApproveCampaign: approved(f.campaignID),
 		Now:             time.Unix(1700000700, 0).UTC(),
 	})
@@ -582,7 +582,7 @@ func TestClaimExpiryIsAHintNotALock(t *testing.T) {
 		if tc.approve {
 			policy = approved(expired.campaignID)
 		}
-		v, err := Derive(expired.campaignID, expired.events, Options{
+		v, err := Derive(expired.campaignID, expired.events, Options{TrustedVerifiers: trustReporters(expired.events),
 			ApproveCampaign: policy,
 			Now:             time.Unix(1700003000, 0).UTC(),
 		})
@@ -595,7 +595,7 @@ func TestClaimExpiryIsAHintNotALock(t *testing.T) {
 	}
 
 	// Still unexpired, still CLAIMED.
-	v, err := Derive(expired.campaignID, expired.events, Options{
+	v, err := Derive(expired.campaignID, expired.events, Options{TrustedVerifiers: trustReporters(expired.events),
 		ApproveCampaign: approved(expired.campaignID),
 		Now:             time.Unix(1700001500, 0).UTC(),
 	})
@@ -608,7 +608,7 @@ func TestClaimExpiryIsAHintNotALock(t *testing.T) {
 
 	// With no Now the view is a pure function of the event set: an authored
 	// expires_at never silently drops a task out of CLAIMED.
-	v, err = Derive(expired.campaignID, expired.events, Options{ApproveCampaign: approved(expired.campaignID)})
+	v, err = Derive(expired.campaignID, expired.events, Options{TrustedVerifiers: trustReporters(expired.events), ApproveCampaign: approved(expired.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive without Now: %v", err)
 	}
@@ -674,7 +674,7 @@ func TestDeriveRefusesEventsItCannotTrust(t *testing.T) {
 		{"a nil event", withExtra(f, nil), ErrInvalidEvent},
 	}
 	for _, tc := range cases {
-		_, err := Derive(f.campaignID, tc.events, Options{ApproveCampaign: approved(f.campaignID)})
+		_, err := Derive(f.campaignID, tc.events, Options{TrustedVerifiers: trustReporters(tc.events), ApproveCampaign: approved(f.campaignID)})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: Derive error = %v, want an error wrapping %v", tc.name, err, tc.want)
 		}
@@ -682,7 +682,7 @@ func TestDeriveRefusesEventsItCannotTrust(t *testing.T) {
 
 	// A rejected event never moves a state: the trusted subset alone still
 	// reproduces every documented state.
-	v, err := Derive(f.campaignID, f.events, Options{ApproveCampaign: approved(f.campaignID)})
+	v, err := Derive(f.campaignID, f.events, Options{TrustedVerifiers: trustReporters(f.events), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -728,7 +728,7 @@ func flipHex(s string) string {
 // received yet.
 func TestTaskWithoutTaskCreateIsReportedNotInvented(t *testing.T) {
 	f := newFlow(t)
-	v, err := Derive(f.campaignID, without(f, protocol.KindTaskCreate), Options{ApproveCampaign: approved(f.campaignID)})
+	v, err := Derive(f.campaignID, without(f, protocol.KindTaskCreate), Options{TrustedVerifiers: trustReporters(without(f, protocol.KindTaskCreate)), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -756,7 +756,7 @@ func TestTaskWithoutTaskCreateIsReportedNotInvented(t *testing.T) {
 	// A claim whose task.create nobody has sent still reports CLAIMED, and is
 	// listed as a gap rather than invented into a campaign task graph.
 	lonely := erin.event(t, protocol.KindTaskClaim, f.campaignID, refOf("task-unknown"), nil, 1700000900, map[string]any{"worker_key": erin.key})
-	v2, err := Derive(f.campaignID, withExtra(f, lonely), Options{ApproveCampaign: approved(f.campaignID)})
+	v2, err := Derive(f.campaignID, withExtra(f, lonely), Options{TrustedVerifiers: trustReporters(withExtra(f, lonely)), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive with an orphan claim: %v", err)
 	}
@@ -799,7 +799,7 @@ func TestDeriveFromTheEventIndex(t *testing.T) {
 		}
 	}
 
-	v, err := FromIndex(context.Background(), ix, f.campaignID, Options{ApproveCampaign: approved(f.campaignID)})
+	v, err := FromIndex(context.Background(), ix, f.campaignID, Options{TrustedVerifiers: trustReporters(f.events), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("FromIndex: %v", err)
 	}
@@ -813,7 +813,7 @@ func TestDeriveFromTheEventIndex(t *testing.T) {
 
 	// The index view and the in-memory view of the same event set agree byte for
 	// byte, which is what makes a view comparable between two peers.
-	fromEvents, err := Derive(f.campaignID, f.events, Options{ApproveCampaign: approved(f.campaignID)})
+	fromEvents, err := Derive(f.campaignID, f.events, Options{TrustedVerifiers: trustReporters(f.events), ApproveCampaign: approved(f.campaignID)})
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}

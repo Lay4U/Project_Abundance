@@ -96,6 +96,16 @@ func (l ZipLimits) resolve() (ZipLimits, error) {
 	return l, nil
 }
 
+// nonNeg converts a size or limit to uint64, mapping a negative value to 0
+// (the strictest cap) so it can never wrap into a huge allowance. resolve
+// already rejects negative limits; this keeps the conversion safe on its own.
+func nonNeg(v int64) uint64 {
+	if v < 0 {
+		return 0
+	}
+	return uint64(v)
+}
+
 // artifactName matches the only file names a bundle's artifacts directory may hold.
 var artifactName = regexp.MustCompile(`^artifacts/[0-9a-f]{64}$`)
 
@@ -157,10 +167,10 @@ func checkEntries(files []*zip.File, lim ZipLimits) error {
 		if err := checkName(f.Name, lim); err != nil {
 			return err
 		}
-		if f.UncompressedSize64 > uint64(lim.MaxEntryBytes) {
+		if f.UncompressedSize64 > nonNeg(lim.MaxEntryBytes) {
 			return fmt.Errorf("%w: %s declares %d bytes", ErrEntryTooLarge, f.Name, f.UncompressedSize64)
 		}
-		if f.UncompressedSize64 > uint64(lim.MaxTotalBytes)-declared {
+		if f.UncompressedSize64 > nonNeg(lim.MaxTotalBytes)-declared {
 			return fmt.Errorf("%w: declared sizes exceed %d bytes", ErrTotalTooLarge, lim.MaxTotalBytes)
 		}
 		declared += f.UncompressedSize64
@@ -211,10 +221,10 @@ func allowedMember(name string) bool {
 // Entries at or below RatioMinBytes are exempt: small files compress well
 // without being a bomb.
 func ratioExceeded(uncompressed, compressed uint64, lim ZipLimits) bool {
-	if uncompressed <= uint64(lim.RatioMinBytes) {
+	if uncompressed <= nonNeg(lim.RatioMinBytes) {
 		return false
 	}
-	return uncompressed/max(compressed, 1) > uint64(lim.MaxRatio)
+	return uncompressed/max(compressed, 1) > nonNeg(lim.MaxRatio)
 }
 
 // extractEntry streams one entry to dst/name with O_EXCL, so it can never
@@ -277,7 +287,7 @@ func (g *entryGuard) Read(p []byte) (int, error) {
 		return n, fmt.Errorf("%w: %s", ErrEntryTooLarge, g.name)
 	case g.n > g.budget:
 		return n, fmt.Errorf("%w: at %s", ErrTotalTooLarge, g.name)
-	case g.n > g.ratioMin && uint64(g.n)/max(g.compressed, 1) > uint64(g.ratioMax):
+	case g.n > g.ratioMin && nonNeg(g.n)/max(g.compressed, 1) > nonNeg(g.ratioMax):
 		return n, fmt.Errorf("%w: %s expands past %dx", ErrCompressionRatio, g.name, g.ratioMax)
 	}
 	if errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {

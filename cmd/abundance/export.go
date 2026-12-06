@@ -116,7 +116,12 @@ func cmdSite(out, errOut io.Writer, args []string) int {
 }
 
 func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.Base(path))
 	if err != nil {
 		return "", err
 	}

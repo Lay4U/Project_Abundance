@@ -23,6 +23,8 @@ from abundance_worker.budget import Budget
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MICROS_PER_MTOK = 1_000_000
+# Tokens a chat template may add around one user message (role markers, separators).
+CHAT_TEMPLATE_OVERHEAD_TOKENS = 32
 
 
 class AdapterError(RuntimeError):
@@ -101,7 +103,19 @@ def _is_loopback(host: str | None) -> bool:
 # No implicit proxies: urllib would otherwise pick up proxy settings from the
 # environment or, on Windows, the registry, and send the API key through a proxy
 # the participant never configured. Proxies must be an explicit future setting.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect.
+
+    urllib would re-send the request, Authorization header included, to whatever
+    host and scheme the Location names, and the loopback and https checks made on
+    the configured URL would not apply to it.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirects())
 
 
 def _post_json(url: str, body: dict[str, Any], headers: dict[str, str], timeout_s: float) -> dict[str, Any]:
@@ -211,8 +225,10 @@ class OpenAICompatibleAdapter:
         self.timeout_s = timeout_s
 
     def reservation_micros(self, prompt_text: str) -> int:
-        # Worst case: one token per character of prompt, plus the full output cap.
-        worst_in = len(prompt_text)
+        # Worst case: one token per UTF-8 byte of the prompt (a byte-level tokenizer
+        # never needs more), plus the chat-template overhead, plus the full output cap.
+        # Counting characters would undercount prompts full of multi-byte characters.
+        worst_in = len(prompt_text.encode("utf-8")) + CHAT_TEMPLATE_OVERHEAD_TOKENS
         return _ceil_micros(worst_in * self.price_in + self.max_output_tokens * self.price_out)
 
     def predict(self, item: dict[str, str], budget: Budget) -> str:

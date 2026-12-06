@@ -261,3 +261,34 @@ func TestApprovesCampaignReadsOnlyLocalList(t *testing.T) {
 		t.Fatal("unlisted campaign approved")
 	}
 }
+
+func TestCampaignApprovalAndVerifierTrustValidation(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	c := Default().WithCreator("sha256:"+strings.Repeat("a", 64), key)
+	if got, ok := c.ApprovedCreator("sha256:" + strings.Repeat("a", 64)); !ok || got != key {
+		t.Fatalf("ApprovedCreator = %q %v", got, ok)
+	}
+	if !c.ApprovesCampaign("sha256:" + strings.Repeat("a", 64)) {
+		t.Fatalf("a bound campaign must count as approved")
+	}
+	c.ApprovedCampaigns = []string{"legacy"}
+	if !c.IsLegacyApproval("legacy") || c.IsLegacyApproval("sha256:"+strings.Repeat("a", 64)) {
+		t.Fatalf("IsLegacyApproval wrong")
+	}
+	c.TrustedVerifiers = []TrustedVerifier{{Key: key, Operator: "lab-a"}}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid trust list: %v", err)
+	}
+	if c.VerifierOperators()[key] != "lab-a" {
+		t.Fatalf("operator label lost")
+	}
+	for _, bad := range [][]TrustedVerifier{{{Key: "short"}}, {{Key: key}, {Key: key}}, {{Key: key, Operator: "bad label!"}}} {
+		c.TrustedVerifiers = bad
+		if err := c.Validate(); !errors.Is(err, ErrConsentInvalid) {
+			t.Errorf("trust list %v accepted: %v", bad, err)
+		}
+	}
+	if Default().VerifierOperators() == nil || len(Default().VerifierOperators()) != 0 {
+		t.Fatalf("default trust list must be empty")
+	}
+}

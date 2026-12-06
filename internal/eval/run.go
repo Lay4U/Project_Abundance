@@ -191,35 +191,10 @@ func writeBundleFile(out, rel string, body []byte) error {
 func writeBundleIndex(out string) error {
 	files := map[string]map[string]any{}
 	for _, top := range []string{"report.json", "report.md", "campaign", "submissions"} {
-		root := filepath.Join(out, top)
-		info, err := os.Stat(root)
-		if err != nil {
+		if _, err := os.Lstat(filepath.Join(out, top)); err != nil {
 			continue
 		}
-		if !info.IsDir() {
-			body, err := os.ReadFile(root)
-			if err != nil {
-				return err
-			}
-			files[top] = fileEntry(body)
-			continue
-		}
-		err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			rel, err := filepath.Rel(out, p)
-			if err != nil {
-				return err
-			}
-			body, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			files[filepath.ToSlash(rel)] = fileEntry(body)
-			return nil
-		})
-		if err != nil {
+		if err := indexTop(out, top, files); err != nil {
 			return fmt.Errorf("eval: indexing %s: %w", top, err)
 		}
 	}
@@ -229,6 +204,30 @@ func writeBundleIndex(out string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(out, "bundle.json"), append(b, '\n'), 0o644)
+}
+
+// indexTop adds the file or tree out/top to files. It reads inside os.Root and
+// refuses symlinks and other non-regular entries instead of following them.
+func indexTop(out, top string, files map[string]map[string]any) error {
+	root, err := os.OpenRoot(out)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(root.FS(), top, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p)
+		}
+		body, err := fs.ReadFile(root.FS(), p)
+		if err != nil {
+			return err
+		}
+		files[p] = fileEntry(body)
+		return nil
+	})
 }
 
 func fileEntry(body []byte) map[string]any {

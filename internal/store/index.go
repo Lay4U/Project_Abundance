@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -50,6 +51,9 @@ var (
 	// ErrArtifactHashMismatch means bytes offered for an address hash to a
 	// different address, so the artifact was rejected.
 	ErrArtifactHashMismatch = errors.New("store: artifact bytes do not hash to the requested address")
+	// ErrForeignNetwork means an event's network_id differs from the network this
+	// node runs, so the event was refused and not stored.
+	ErrForeignNetwork = errors.New("store: event belongs to a different network")
 	// ErrNoCAS means an artifact operation was requested on an index opened
 	// without a content-addressed store.
 	ErrNoCAS = errors.New("store: index has no content-addressed store attached")
@@ -100,6 +104,9 @@ type Index struct {
 	db   *sql.DB
 	cas  *CAS
 	path string
+
+	netMu     sync.RWMutex
+	networkID string
 }
 
 const schemaSQL = `
@@ -176,7 +183,7 @@ func OpenIndex(ctx context.Context, dbPath string, cas *CAS) (*Index, error) {
 	db.SetMaxOpenConns(4)
 	db.SetConnMaxIdleTime(time.Minute)
 
-	ix := &Index{db: db, cas: cas, path: dbPath}
+	ix := &Index{db: db, cas: cas, path: dbPath, networkID: protocol.DefaultNetworkID}
 	if err := ix.init(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -226,6 +233,26 @@ func (ix *Index) init(ctx context.Context) error {
 	return nil
 }
 
+// NetworkID is the network whose events Ingest accepts. It is
+// protocol.DefaultNetworkID unless SetNetworkID changed it.
+func (ix *Index) NetworkID() string {
+	ix.netMu.RLock()
+	defer ix.netMu.RUnlock()
+	return ix.networkID
+}
+
+// SetNetworkID sets the network whose events Ingest accepts; events with any
+// other network_id are refused with ErrForeignNetwork and not stored. An empty
+// id is ignored.
+func (ix *Index) SetNetworkID(id string) {
+	if id == "" {
+		return
+	}
+	ix.netMu.Lock()
+	ix.networkID = id
+	ix.netMu.Unlock()
+}
+
 // Close closes the underlying database handle.
 func (ix *Index) Close() error {
 	if ix == nil || ix.db == nil {
@@ -251,6 +278,9 @@ func (ix *Index) DB() *sql.DB { return ix.db }
 func (ix *Index) Ingest(ctx context.Context, e *protocol.Event) (bool, error) {
 	if err := protocol.Verify(e); err != nil {
 		return false, err
+	}
+	if e.NetworkID != ix.NetworkID() {
+		return false, fmt.Errorf("%w: event %s belongs to network %q, this node runs %q", ErrForeignNetwork, e.EventID, e.NetworkID, ix.networkID)
 	}
 	return ix.insert(ctx, e, time.Now().UTC().UnixNano())
 }
@@ -657,18 +687,32 @@ func (ix *Index) PutArtifact(ctx context.Context, data []byte) (string, error) {
 	return hash, nil
 }
 
-// StoreArtifact stores bytes that a peer offered for a known address. It is
-// rejected unless the bytes hash to that exact address.
+// MaxStoreArtifactBytes caps one artifact accepted through StoreArtifact. The
+// size is checked before the bytes are hashed or written, so an oversized offer
+// costs nothing on disk.
+const MaxStoreArtifactBytes = 64 << 20
+
+// ErrArtifactTooLarge reports bytes offered to StoreArtifact over the size cap.
+var ErrArtifactTooLarge = errors.New("store: artifact bytes exceed the size cap")
+
+// StoreArtifact stores bytes that a peer offered for a known address. The size
+// is capped first and the bytes are hashed in memory before anything is written,
+// so bytes that do not hash to the requested address never reach the CAS.
 func (ix *Index) StoreArtifact(ctx context.Context, hash string, data []byte) error {
 	if ix.cas == nil {
 		return ErrNoCAS
 	}
-	got, err := ix.cas.Put(data)
-	if err != nil {
-		return err
+	if !validHash(hash) {
+		return fmt.Errorf("%w: hash %q", ErrInvalidHash, hash)
 	}
-	if got != hash {
+	if len(data) > MaxStoreArtifactBytes {
+		return fmt.Errorf("%w: %d bytes (max %d)", ErrArtifactTooLarge, len(data), MaxStoreArtifactBytes)
+	}
+	if got := Hash(data); got != hash {
 		return fmt.Errorf("%w: requested %s, bytes hash to %s", ErrArtifactHashMismatch, hash, got)
+	}
+	if _, err := ix.cas.Put(data); err != nil {
+		return err
 	}
 	return ix.RegisterArtifact(ctx, hash, ArtifactMeta{Hash: hash, SizeBytes: int64(len(data))})
 }
@@ -814,6 +858,27 @@ func (ix *Index) ArtifactsForCampaign(ctx context.Context, campaignID string) ([
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// NeededArtifacts returns the registered artifacts whose bytes are absent from
+// the CAS. It only checks presence, so a sync round does not re-hash the whole
+// store; VerifyArtifacts is the full integrity scan.
+func (ix *Index) NeededArtifacts(ctx context.Context) ([]string, error) {
+	hashes, err := ix.HaveArtifacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ix.cas == nil {
+		return hashes, ErrNoCAS
+	}
+	var missing []string
+	for _, h := range hashes {
+		if !ix.cas.Has(h) {
+			missing = append(missing, h)
+		}
+	}
+	sort.Strings(missing)
+	return missing, nil
 }
 
 // VerifyArtifacts re-hashes every registered artifact against the CAS and

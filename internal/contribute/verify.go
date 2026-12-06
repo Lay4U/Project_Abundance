@@ -75,7 +75,17 @@ func (n *Node) Verify(ctx context.Context, resultID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("contribute: result artifact not held locally: %w", err)
 	}
-	create, err := n.findTaskCreate(ctx, res.CampaignID, res.TaskID)
+	if !n.Consent.ApprovesCampaign(res.CampaignID) {
+		return "", fmt.Errorf("contribute: campaign %s is not approved in local consent", res.CampaignID)
+	}
+	creator, refusal, err := n.resolveCreator(ctx, res.CampaignID)
+	if err != nil {
+		return "", err
+	}
+	if refusal != "" {
+		return "", fmt.Errorf("contribute: %s: %s", res.CampaignID, refusal)
+	}
+	create, err := n.findTaskCreate(ctx, res.CampaignID, res.TaskID, creator)
 	if err != nil {
 		return "", err
 	}

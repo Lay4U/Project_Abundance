@@ -379,13 +379,11 @@ func utf16Units(s string) []uint16 {
 		r, size := decodeRune(s[i:])
 		i += size
 		switch {
-		case r >= 0xD800 && r <= 0xDFFF:
-			units = append(units, uint16(r))
-		case r < 0x10000:
-			units = append(units, uint16(r))
+		case r < 0x10000: // BMP, lone surrogates included
+			units = append(units, uint16(r&0xFFFF))
 		default:
 			r -= 0x10000
-			units = append(units, uint16(0xD800+(r>>10)), uint16(0xDC00+(r&0x3FF)))
+			units = append(units, uint16(0xD800+((r>>10)&0x3FF)), uint16(0xDC00+(r&0x3FF)))
 		}
 	}
 	return units

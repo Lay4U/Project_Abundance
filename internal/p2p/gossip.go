@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/libp2p/go-libp2p-pubsub"
 	"github.com/libp2p/go-libp2p/core/host"
@@ -320,17 +321,26 @@ func (n *Node) handleAnnouncement(ctx context.Context, campaignID string, msg *p
 		return fmt.Errorf("%w: event id %q is not a content hash", ErrMalformedAnnouncement, ann.EventID)
 	}
 
-	// §4.1: gossip announces, a stream delivers. Ask the announcing peer, not
-	// the first peer that answers, and ask it through internal/sync so the pull
-	// is the same anti-entropy exchange a manual sync runs.
-	res, err := n.pullFrom(ctx, from)
+	// An announced event this node already holds needs no pull at all.
+	missing, err := n.index.MissingIDs(ctx, []string{ann.EventID})
 	if err != nil {
-		return fmt.Errorf("p2p: syncing with %s after its announcement of event %s: %w", from, ann.EventID, err)
+		return fmt.Errorf("p2p: checking announced event %s: %w", ann.EventID, err)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+
+	// §4.1: gossip announces, a stream delivers. Ask the announcing peer, not
+	// the first peer that answers, for the announced id only (and the bounded
+	// parent chase that keeps the DAG whole). Anything else is repaired by the
+	// periodic anti-entropy sync, not by one announcement.
+	res, err := n.pullAnnounced(ctx, from, ann.EventID)
+	if err != nil {
+		return fmt.Errorf("p2p: pulling announced event %s from %s: %w", ann.EventID, from, err)
 	}
 	if res.Ingested == 0 {
-		// Either this node already had the event, or the peer announced something
-		// it would not serve. §12 rule 6 lets a node drop a failed exchange, but
-		// it must say which one it dropped.
+		// The peer announced something it would not serve. §12 rule 6 lets a node
+		// drop a failed exchange, but it must say which one it dropped.
 		missing, err := n.index.MissingIDs(ctx, []string{ann.EventID})
 		if err != nil {
 			return fmt.Errorf("p2p: checking announced event %s: %w", ann.EventID, err)
@@ -343,18 +353,69 @@ func (n *Node) handleAnnouncement(ctx context.Context, campaignID string, msg *p
 	return nil
 }
 
-// pullFrom runs one internal/sync exchange with one peer. The announced event is
-// not requested by name: SyncFrom asks the peer what it has and pulls what is
-// missing locally, so one announcement also repairs anything else this node
-// never heard about.
-func (n *Node) pullFrom(ctx context.Context, id peer.ID) (absync.Result, error) {
-	n.pullMu.Lock()
-	defer n.pullMu.Unlock()
-	r, err := n.Remote(id)
-	if err != nil {
-		return absync.Result{}, err
+// Bounds of an announcement-triggered pull: the announced event plus a short
+// chase of its missing parents, and no artifacts.
+const (
+	announcePullRounds = 4
+	announcePullEvents = 64
+)
+
+// MaxPullDuration bounds one whole sync exchange, including the wait for the
+// node's single pull slot, so a slow remote cannot hold the slot indefinitely.
+const MaxPullDuration = 2 * time.Minute
+
+// announcedPeer is a remote that advertises only the announced id and serves at
+// most announcePullEvents ids in total.
+type announcedPeer struct {
+	*Remote
+	id        string
+	requested int
+}
+
+func (a *announcedPeer) HaveContext(context.Context) ([]string, error) { return []string{a.id}, nil }
+
+func (a *announcedPeer) GetContext(ctx context.Context, ids []string) ([]protocol.Event, error) {
+	if a.requested+len(ids) > announcePullEvents {
+		return nil, fmt.Errorf("%w: announcement pull wants more than %d events", ErrRateLimited, announcePullEvents)
 	}
-	return absync.SyncFrom(ctx, n.local, r, absync.Options{})
+	a.requested += len(ids)
+	return a.Remote.GetContext(ctx, ids)
+}
+
+// pullAnnounced pulls one announced event (and bounded parents) from one peer.
+func (n *Node) pullAnnounced(ctx context.Context, id peer.ID, eventID string) (absync.Result, error) {
+	return n.runPull(ctx, func(ctx context.Context) (absync.Result, error) {
+		r, err := n.Remote(id)
+		if err != nil {
+			return absync.Result{}, err
+		}
+		return absync.SyncFrom(ctx, n.local, &announcedPeer{Remote: r, id: eventID},
+			absync.Options{MaxRounds: announcePullRounds, NoArtifacts: true})
+	})
+}
+
+// pullFrom runs one full internal/sync exchange with one peer.
+func (n *Node) pullFrom(ctx context.Context, id peer.ID) (absync.Result, error) {
+	return n.runPull(ctx, func(ctx context.Context) (absync.Result, error) {
+		r, err := n.Remote(id)
+		if err != nil {
+			return absync.Result{}, err
+		}
+		return absync.SyncFrom(ctx, n.local, r, absync.Options{})
+	})
+}
+
+// runPull takes the node's single pull slot under a bounded deadline and runs fn.
+func (n *Node) runPull(ctx context.Context, fn func(context.Context) (absync.Result, error)) (absync.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxPullDuration)
+	defer cancel()
+	select {
+	case n.pullSem <- struct{}{}:
+	case <-ctx.Done():
+		return absync.Result{}, ctx.Err()
+	}
+	defer func() { <-n.pullSem }()
+	return fn(ctx)
 }
 
 // validTopicName checks the shape GossipSub expects: slash-separated non-empty

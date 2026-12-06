@@ -7,27 +7,85 @@
     "definition": "tasks whose arm-level aggregated answer equals the gold answer, divided by all tasks in the split; failed, timeout and incomplete tasks stay in the denominator",
     "unit": "ppm"
   },
-  "secondary_metrics": ["pass_at_k_ppm", "per_family_accuracy_ppm", "min_family_accuracy_ppm", "paired_delta_ppm_ci95", "mcnemar_exact_p", "compute_matched_flag", "latency_p50_p95_ms", "unknown_cost_count"],
+  "secondary_metrics": [
+    "pass_at_k_ppm",
+    "per_family_accuracy_ppm",
+    "min_family_accuracy_ppm",
+    "paired_delta_ppm_ci95",
+    "mcnemar_exact_p",
+    "compute_matched_flag",
+    "latency_p50_p95_ms",
+    "unknown_cost_count"
+  ],
   "scorer": {
     "id": "exact-match-eval-v1",
     "normalization": "exact-v1, in order: (1) trim ASCII whitespace at both ends; (2) remove one trailing '.'; (3) trim ASCII whitespace again; (4) collapse internal ASCII whitespace runs to one space; (5) lowercase ASCII letters only",
-    "unscored_statuses": ["failed", "timeout", "incomplete"]
+    "unscored_statuses": [
+      "failed",
+      "timeout",
+      "incomplete"
+    ]
   },
   "arms": {
-    "S1": {"description": "single agent, one attempt", "attempts": 1, "aggregation": "single"},
-    "S2": {"description": "repeated single-agent attempts with the same model and prompt", "attempts": 3, "aggregation": "unique_plurality"},
-    "S3": {"description": "independent candidates, fixed aggregation rule as verifier (no gold access)", "attempts": 3, "aggregation": "unique_plurality"},
-    "S4": {"description": "limited collaboration, one final output per task", "attempts": 1, "aggregation": "single"}
+    "S1": {
+      "description": "single agent, one attempt",
+      "attempts": 1,
+      "aggregation": "single"
+    },
+    "S2": {
+      "description": "repeated single-agent attempts with the same model and prompt",
+      "attempts": 3,
+      "aggregation": "unique_plurality"
+    },
+    "S3": {
+      "description": "independent candidates, fixed aggregation rule as verifier (no gold access)",
+      "attempts": 3,
+      "aggregation": "unique_plurality"
+    },
+    "S4": {
+      "description": "limited collaboration, one final output per task",
+      "attempts": 1,
+      "aggregation": "single"
+    }
   },
   "aggregation_rules": {
     "single": "the one attempt's classification is the task outcome",
     "unique_plurality": "normalized answers of attempts with status submitted vote; the answer with a strictly largest count wins; if it equals gold the task is correct, otherwise wrong; if no answer was submitted, the task takes the precedence failure kind timeout > failed > incomplete; a tie for the largest count is wrong"
   },
-  "comparisons": [["S2", "S1"], ["S3", "S1"], ["S4", "S1"], ["S3", "S2"]],
+  "comparisons": [
+    [
+      "S2",
+      "S1"
+    ],
+    [
+      "S3",
+      "S1"
+    ],
+    [
+      "S4",
+      "S1"
+    ],
+    [
+      "S3",
+      "S2"
+    ]
+  ],
   "statistics": {
-    "paired_bootstrap": {"method": "task-resampling with replacement", "resamples": 10000, "seed": 20261206, "interval": "95 percent percentile, lower index floor(0.025*B), upper index B-1-floor(0.025*B)"},
-    "mcnemar": {"method": "exact two-sided binomial on discordant task pairs", "multiplicity": "Holm over the pre-registered comparisons"},
-    "compute_matching": {"basis": "sum of observed input and output tokens per arm", "tolerance_ppm": 100000, "unknown_tokens": "a comparison with any unknown token count is flagged not comparable"}
+    "paired_bootstrap": {
+      "method": "task-resampling with replacement",
+      "resamples": 10000,
+      "seed": 20261206,
+      "interval": "95 percent percentile, lower index floor(0.025*B), upper index B-1-floor(0.025*B)"
+    },
+    "mcnemar": {
+      "method": "exact two-sided binomial on discordant task pairs",
+      "multiplicity": "Holm over the pre-registered comparisons"
+    },
+    "compute_matching": {
+      "basis": "sum of observed input and output tokens per arm",
+      "tolerance_ppm": 100000,
+      "unknown_tokens": "a comparison with any unknown token count is flagged not comparable"
+    }
   },
   "sample_size": {
     "dev_tasks": 24,
@@ -47,5 +105,15 @@
     "the run stops when every arm has exactly its declared attempts for every task of the split",
     "any attempt exceeding its max_runtime_seconds is recorded as timeout, not retried",
     "max_api_cost_micros is 0 for this campaign; any nonzero observed cost stops the campaign for review"
+  ],
+  "amendments": [
+    {
+      "id": "A1",
+      "date": "2026-12-06",
+      "change": "The held-out split of collective-eval-v1 was replaced. The old held-out tasks and their unsalted commitment are kept for history under heldout-v1-compromised/ and are no longer scored. The new held-out split (24 tasks, 8 per family, families reading_order, reading_count, reading_code, written by the project author, CC0-1.0) is committed with the salted scheme: sha256(nonce || canonical answers), nonce of at least 32 random bytes kept private with the answers and revealed together with them. dev split, arms, metrics, scorer, statistics and stop conditions are unchanged.",
+      "why": "R2-H review finding 5: every old held-out answer could be computed from its public prompt, and the unsalted hash let anyone confirm guesses offline, so the split could not measure anything unseen.",
+      "results_affected": "none: no real model result existed for either held-out split (fixture-only status).",
+      "limits": "The new tasks are still solvable from their prompts by any competent reader, as any gradable task is. The protection is that the answers are unpublished and a correct guess cannot be confirmed before reveal. Once revealed, the split is spent and must be replaced again."
+    }
   ]
 }

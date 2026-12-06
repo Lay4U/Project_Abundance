@@ -303,14 +303,99 @@ func frameOverhead(build func() Response) (int, error) {
 	return len(data), nil
 }
 
-// readResponse reads answer frames until a frame says the answer is finished,
-// and turns a remote error frame into an error.
+// Response bounds. They are checked as frames arrive, so a peer streaming
+// More=true frames is cut off at the cap instead of at memory exhaustion.
+const (
+	// MaxListEntries bounds an id or artifact-address list in one answer.
+	MaxListEntries = 1 << 17
+	// maxEventWireBytes is the declared size limit of one event on the wire: the
+	// 64 KiB canonical payload plus envelope, parents and signature.
+	maxEventWireBytes = 128 << 10
+	// listBytesPerEntry is the wire cost of one quoted 64-hex id and its comma,
+	// with slack for a "sha256:" prefix.
+	listBytesPerEntry = 80
+)
+
+var (
+	// ErrResponseTooLarge reports an answer that went past the byte, frame or
+	// entry cap for its request kind.
+	ErrResponseTooLarge = errors.New("p2p: response exceeds the cap for its request")
+	// ErrUnrequestedData reports an answer carrying data that was not asked for.
+	ErrUnrequestedData = errors.New("p2p: response carries data that was not requested")
+)
+
+// respLimits is what one request kind may be answered with.
+type respLimits struct {
+	maxBytes   int // total frame bytes across the whole answer
+	maxFrames  int
+	maxIDs     int
+	maxEvents  int
+	maxArtfct  int // raw artifact bytes
+	maxAddrs   int
+	wantEvents map[string]struct{} // nil: any event is acceptable
+	kind       string              // "" accepts every field (kind unknown)
+}
+
+// limitsFor derives the answer caps from the request that was sent.
+func limitsFor(req Request) respLimits {
+	switch req.Kind {
+	case ReqHave:
+		return respLimits{kind: req.Kind, maxIDs: MaxListEntries,
+			maxBytes: MaxListEntries * listBytesPerEntry, maxFrames: MaxListEntries*listBytesPerEntry/(MaxFrameBytes/2) + 2}
+	case ReqHaveArtifacts:
+		return respLimits{kind: req.Kind, maxAddrs: MaxListEntries,
+			maxBytes: MaxListEntries * listBytesPerEntry, maxFrames: MaxListEntries*listBytesPerEntry/(MaxFrameBytes/2) + 2}
+	case ReqGet:
+		want := make(map[string]struct{}, len(req.IDs))
+		for _, id := range req.IDs {
+			want[id] = struct{}{}
+		}
+		n := len(req.IDs)
+		return respLimits{kind: req.Kind, maxEvents: n, wantEvents: want,
+			maxBytes: n*maxEventWireBytes + 4096, maxFrames: n + 1}
+	case ReqGetArtifact:
+		// An artifact is base64 inside one JSON frame, so one frame is the answer.
+		return respLimits{kind: req.Kind, maxArtfct: MaxFrameBytes, maxBytes: MaxFrameBytes, maxFrames: 1}
+	}
+	return respLimits{kind: req.Kind}
+}
+
+// readResponse reads answer frames for a request of unknown kind, under the
+// generic caps. Callers that know the request use readResponseFor.
 func readResponse(r io.Reader) (Response, error) {
+	return readResponseLimited(r, respLimits{
+		maxIDs: MaxListEntries, maxAddrs: MaxListEntries, maxEvents: MaxListEntries,
+		maxArtfct: MaxFrameBytes, maxBytes: MaxListEntries * listBytesPerEntry, maxFrames: 64,
+	})
+}
+
+// readResponseFor reads the answer to req under the caps for its kind.
+func readResponseFor(r io.Reader, req Request) (Response, error) {
+	return readResponseLimited(r, limitsFor(req))
+}
+
+// readResponseLimited reads answer frames until a frame says the answer is
+// finished, and turns a remote error frame into an error. Every frame is
+// counted against lim before its content is kept.
+func readResponseLimited(r io.Reader, lim respLimits) (Response, error) {
 	var out Response
+	frames, total := 0, 0
+	var got map[string]struct{}
+	if lim.wantEvents != nil {
+		got = map[string]struct{}{}
+	}
 	for {
 		data, err := readFrame(r)
 		if err != nil {
 			return out, err
+		}
+		frames++
+		total += len(data)
+		if frames > lim.maxFrames && lim.maxFrames > 0 {
+			return Response{}, fmt.Errorf("%w: more than %d frames", ErrResponseTooLarge, lim.maxFrames)
+		}
+		if total > lim.maxBytes && lim.maxBytes > 0 {
+			return Response{}, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, lim.maxBytes)
 		}
 		var resp Response
 		dec := json.NewDecoder(readerOf(data))
@@ -320,6 +405,34 @@ func readResponse(r io.Reader) (Response, error) {
 		}
 		if resp.Error != "" {
 			return out, fmt.Errorf("%w: %s", ErrPeerRefused, resp.Error)
+		}
+		if err := checkShape(lim, resp); err != nil {
+			return Response{}, err
+		}
+		if len(out.IDs)+len(resp.IDs) > lim.maxIDs && lim.maxIDs > 0 {
+			return Response{}, fmt.Errorf("%w: id list over %d entries", ErrResponseTooLarge, lim.maxIDs)
+		}
+		if len(out.Artifacts)+len(resp.Artifacts) > lim.maxAddrs && lim.maxAddrs > 0 {
+			return Response{}, fmt.Errorf("%w: artifact list over %d entries", ErrResponseTooLarge, lim.maxAddrs)
+		}
+		if len(out.Events)+len(resp.Events) > lim.maxEvents && lim.maxEvents > 0 {
+			return Response{}, fmt.Errorf("%w: more than %d events", ErrResponseTooLarge, lim.maxEvents)
+		}
+		if len(out.Artifact)+len(resp.Artifact) > lim.maxArtfct {
+			return Response{}, fmt.Errorf("%w: artifact over %d bytes", ErrResponseTooLarge, lim.maxArtfct)
+		}
+		for i := range resp.Events {
+			if got == nil {
+				break
+			}
+			id := resp.Events[i].EventID
+			if _, ok := lim.wantEvents[id]; !ok {
+				return Response{}, fmt.Errorf("%w: event %q was not requested", ErrUnrequestedData, id)
+			}
+			if _, dup := got[id]; dup {
+				return Response{}, fmt.Errorf("%w: event %q served twice", ErrUnrequestedData, id)
+			}
+			got[id] = struct{}{}
 		}
 		out.IDs = append(out.IDs, resp.IDs...)
 		out.Events = append(out.Events, resp.Events...)
@@ -335,6 +448,33 @@ func readResponse(r io.Reader) (Response, error) {
 			return out, nil
 		}
 	}
+}
+
+// checkShape refuses fields that do not belong to the request kind.
+func checkShape(lim respLimits, resp Response) error {
+	var stray string
+	switch lim.kind {
+	case ReqHave:
+		if len(resp.Events) > 0 || len(resp.Artifacts) > 0 || len(resp.Artifact) > 0 {
+			stray = "events, artifacts or artifact bytes for a have request"
+		}
+	case ReqHaveArtifacts:
+		if len(resp.Events) > 0 || len(resp.IDs) > 0 || len(resp.Artifact) > 0 {
+			stray = "events, ids or artifact bytes for a have_artifacts request"
+		}
+	case ReqGet:
+		if len(resp.IDs) > 0 || len(resp.Artifacts) > 0 || len(resp.Artifact) > 0 {
+			stray = "ids, artifacts or artifact bytes for a get request"
+		}
+	case ReqGetArtifact:
+		if len(resp.IDs) > 0 || len(resp.Events) > 0 || len(resp.Artifacts) > 0 {
+			stray = "ids, events or artifacts for a get_artifact request"
+		}
+	}
+	if stray != "" {
+		return fmt.Errorf("%w: %s", ErrUnrequestedData, stray)
+	}
+	return nil
 }
 
 // flush flushes w when it is a buffered writer.

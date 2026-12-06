@@ -24,6 +24,11 @@ const (
 	DefaultMaxStreams          = 256
 	DefaultAnnouncementsPerSec = 10.0
 	DefaultAnnouncementBurst   = 20
+	// DefaultGlobalAnnouncementsPerSec bounds announcements across all senders.
+	// The per-sender bucket is keyed by a message author a peer can mint freely,
+	// so this global bucket is the bound that does not depend on who sends.
+	DefaultGlobalAnnouncementsPerSec = 40.0
+	DefaultGlobalAnnouncementBurst   = 80
 )
 
 // sweepAbove is the number of tracked peers above which idle budgets are
@@ -62,12 +67,17 @@ type Limits struct {
 	// pull; anti-entropy sync repairs what a dropped announcement would have said.
 	AnnouncementsPerSec float64
 	AnnouncementBurst   int
+	// GlobalAnnouncementsPerSec and GlobalAnnouncementBurst bound announcements
+	// processed across all senders together.
+	GlobalAnnouncementsPerSec float64
+	GlobalAnnouncementBurst   int
 }
 
 // resolved fills defaults into zero fields and rejects negative ones.
 func (l Limits) resolved() (Limits, error) {
 	if l.RequestsPerSec < 0 || l.RequestBurst < 0 || l.BytesPerSec < 0 || l.BytesBurst < 0 ||
-		l.StreamsPerPeer < 0 || l.MaxStreams < 0 || l.AnnouncementsPerSec < 0 || l.AnnouncementBurst < 0 {
+		l.StreamsPerPeer < 0 || l.MaxStreams < 0 || l.AnnouncementsPerSec < 0 || l.AnnouncementBurst < 0 ||
+		l.GlobalAnnouncementsPerSec < 0 || l.GlobalAnnouncementBurst < 0 {
 		return Limits{}, fmt.Errorf("p2p: Config.Limits must not be negative")
 	}
 	def := func(v, d float64) float64 {
@@ -91,6 +101,9 @@ func (l Limits) resolved() (Limits, error) {
 		MaxStreams:          defInt(l.MaxStreams, DefaultMaxStreams),
 		AnnouncementsPerSec: def(l.AnnouncementsPerSec, DefaultAnnouncementsPerSec),
 		AnnouncementBurst:   defInt(l.AnnouncementBurst, DefaultAnnouncementBurst),
+
+		GlobalAnnouncementsPerSec: def(l.GlobalAnnouncementsPerSec, DefaultGlobalAnnouncementsPerSec),
+		GlobalAnnouncementBurst:   defInt(l.GlobalAnnouncementBurst, DefaultGlobalAnnouncementBurst),
 	}
 	if out.StreamsPerPeer > out.MaxStreams {
 		return Limits{}, fmt.Errorf("p2p: Config.Limits.StreamsPerPeer (%d) exceeds MaxStreams (%d)", out.StreamsPerPeer, out.MaxStreams)
@@ -174,10 +187,14 @@ type budgets struct {
 	mu      sync.Mutex
 	peers   map[peer.ID]*peerBudget
 	streams int
+	allAnn  bucket
 }
 
 func newBudgets(lim Limits, now func() time.Time) *budgets {
-	return &budgets{lim: lim, now: now, peers: map[peer.ID]*peerBudget{}}
+	return &budgets{
+		lim: lim, now: now, peers: map[peer.ID]*peerBudget{},
+		allAnn: newBucket(lim.GlobalAnnouncementsPerSec, float64(lim.GlobalAnnouncementBurst), now()),
+	}
 }
 
 // peer returns the budget for id, creating it full. Callers hold b.mu.
@@ -266,7 +283,12 @@ func (b *budgets) admitAnnouncement(id peer.ID) bool {
 		b.rejectedByRate.Add(1)
 		return false
 	}
+	if !b.allAnn.has(now, 1) {
+		b.rejectedByRate.Add(1)
+		return false
+	}
 	pb.announcements.spend(now, 1)
+	b.allAnn.spend(now, 1)
 	return true
 }
 

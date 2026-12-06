@@ -89,7 +89,7 @@ func (f verifyFixture) report(t *testing.T, a author, unix int64, payload map[st
 func (f verifyFixture) viewWith(t *testing.T, minimum int, extra ...*protocol.Event) (*View, error) {
 	t.Helper()
 	events := append(append([]*protocol.Event{}, f.base...), extra...)
-	return Derive(f.campaign, events, Options{ApproveCampaign: approved(f.campaign), MinIndependentReproductions: minimum})
+	return Derive(f.campaign, events, Options{TrustedVerifiers: trustReporters(events), ApproveCampaign: approved(f.campaign), MinIndependentReproductions: minimum})
 }
 
 // TestResultVerificationStates is the table of the V07-02 acceptance rules. Each
@@ -233,7 +233,7 @@ func TestResultVerificationStates(t *testing.T) {
 				return []*protocol.Event{
 					f.report(t, carol, 1700002010, evidencePayload("reproduced", fixtureOutput, "op-carol")),
 					f.report(t, dave, 1700002011, evidencePayload("reproduced", fixtureOutput, "op-dave")),
-					alice.event(t, protocol.KindArtifactRetracted, f.campaign, f.task, []string{f.submit.EventID}, 1700002020, map[string]any{"reason": "policy_violation"}),
+					alice.event(t, protocol.KindArtifactRetracted, f.campaign, f.task, []string{f.submit.EventID}, 1700002020, map[string]any{"reason": "policy_violation", "artifact_sha256": fixtureOutput}),
 				}
 			},
 			want: VerificationRetracted, wantTask: StateRetracted,
@@ -367,9 +367,25 @@ func TestVerificationViewIsOrderIndependent(t *testing.T) {
 }
 
 func viewBytes(campaign string, events []*protocol.Event) ([]byte, error) {
-	v, err := Derive(campaign, events, Options{ApproveCampaign: approved(campaign)})
+	v, err := Derive(campaign, events, Options{TrustedVerifiers: trustReporters(events), ApproveCampaign: approved(campaign)})
 	if err != nil {
 		return nil, err
 	}
 	return v.Canonical()
+}
+
+// trustReporters simulates a node that trusts every verify.report signer and
+// labels it with the operator_id the report declared. Tests that are about the
+// independence rules use it; the trust-list tests pass explicit lists instead.
+func trustReporters(events []*protocol.Event) map[string]string {
+	trust := map[string]string{}
+	for _, e := range events {
+		if e != nil && e.Kind == protocol.KindVerifyReport {
+			op, _ := e.Payload["operator_id"].(string)
+			if prev, seen := trust[e.AuthorKey]; !seen || prev == "" {
+				trust[e.AuthorKey] = op
+			}
+		}
+	}
+	return trust
 }

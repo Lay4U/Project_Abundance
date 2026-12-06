@@ -388,3 +388,39 @@ func TestCheckRefusesSymlinkInBundleDirectory(t *testing.T) {
 		t.Fatalf("Check = %v, want ErrSymlinkEntry", err)
 	}
 }
+
+func TestZipLimitsRejectEachNegativeField(t *testing.T) {
+	zipPath := buildZipEntries(t, []zipEntry{entry(ManifestFile, "{}")})
+	for name, lim := range map[string]ZipLimits{
+		"MaxNestingDepth": {MaxNestingDepth: -1},
+		"MaxEntryBytes":   {MaxEntryBytes: -1},
+		"MaxTotalBytes":   {MaxTotalBytes: -1},
+		"MaxRatio":        {MaxRatio: -1},
+		"RatioMinBytes":   {RatioMinBytes: -1},
+	} {
+		if err := UnzipBundleWithLimits(zipPath, t.TempDir(), lim); err == nil {
+			t.Errorf("negative %s accepted", name)
+		}
+	}
+}
+
+func TestZipLimitsCapsStillApplyAfterValidation(t *testing.T) {
+	zipPath := buildZipEntries(t, []zipEntry{entry(ManifestFile, "0123456789")})
+	err := UnzipBundleWithLimits(zipPath, t.TempDir(), ZipLimits{MaxEntryBytes: 4})
+	if !errors.Is(err, ErrEntryTooLarge) {
+		t.Fatalf("err = %v, want ErrEntryTooLarge", err)
+	}
+	err = UnzipBundleWithLimits(zipPath, t.TempDir(), ZipLimits{MaxTotalBytes: 4})
+	if !errors.Is(err, ErrTotalTooLarge) {
+		t.Fatalf("err = %v, want ErrTotalTooLarge", err)
+	}
+}
+
+func TestNonNegNeverWrapsToHugeAllowance(t *testing.T) {
+	if got := nonNeg(-1); got != 0 {
+		t.Fatalf("nonNeg(-1) = %d, want 0", got)
+	}
+	if got := nonNeg(7); got != 7 {
+		t.Fatalf("nonNeg(7) = %d, want 7", got)
+	}
+}

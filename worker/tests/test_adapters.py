@@ -141,3 +141,26 @@ def test_system_proxy_settings_are_never_used_implicitly(monkeypatch):
         adapter = OllamaAdapter(fake.base_url, "tiny", 5.0, 16)
         assert adapter.predict(ITEM, Budget(0)) == "ok"
         assert len(fake.requests) == 1
+
+
+def test_redirects_are_refused_and_the_key_never_follows():
+    with FakeProvider(lambda body: (200, {"choices": [{"message": {"content": "x"}}]})) as elsewhere:
+        target = elsewhere.base_url + "/chat/completions"
+        with FakeProvider(lambda body: (302, {"__location__": target})) as fake:
+            budget = Budget(limit_micros=1_000_000)
+            with pytest.raises(AdapterError):
+                _openai(fake.base_url).predict(ITEM, budget)
+            assert len(fake.requests) == 1
+        assert elsewhere.requests == []  # neither the request nor the Authorization header moved
+    # The call was sent, so its cost is unknown, not refunded.
+    assert budget.reserved_micros == 0
+    assert budget.unknown_micros > 0
+
+
+def test_reservation_counts_utf8_bytes_not_characters():
+    adapter = _openai("http://127.0.0.1:9")
+    ascii_prompt = "a" * 100
+    multibyte_prompt = "é" * 100  # 100 characters, 200 UTF-8 bytes
+    assert adapter.reservation_micros(multibyte_prompt) > adapter.reservation_micros(ascii_prompt)
+    # $1/Mtok in: 200 bytes + 32 template tokens; $2/Mtok out: 8 tokens. Ceil to micros.
+    assert adapter.reservation_micros(multibyte_prompt) == (232 * 1_000_000 + 8 * 2_000_000 + 999_999) // 1_000_000

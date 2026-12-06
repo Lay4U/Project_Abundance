@@ -1010,3 +1010,50 @@ func flippedHex(in string) string {
 	}
 	return string(out)
 }
+
+// TestArtifactPullIsCappedPerSync covers a peer-chosen needed-artifact list: an
+// event may reference far more addresses than one pull is willing to fetch.
+func TestArtifactPullIsCappedPerSync(t *testing.T) {
+	ctx := context.Background()
+	local := newNode(t, "local-cap", 0x61)
+	campaignID := refOf("campaign-artifact-cap")
+
+	artifacts := map[string][]byte{}
+	var refs []any
+	for i := 0; i < 10; i++ {
+		data := []byte(fmt.Sprintf("artifact-%d", i))
+		artifacts[hashOf(string(data))] = data
+		refs = append(refs, hashOf(string(data)))
+	}
+	e := local.sign(t, event("result.submitted", campaignID, refOf("task-cap"), nil, 1700000700, map[string]any{
+		"status": "succeeded", "artifact_sha256": refs,
+	}))
+	if _, err := local.ix.Ingest(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+
+	peer := &memPeer{artifacts: artifacts}
+	res, err := SyncFrom(ctx, local.ix, peer, Options{MaxArtifacts: 3})
+	if err != nil {
+		t.Fatalf("SyncFrom: %v", err)
+	}
+	if res.ArtifactsPulled != 3 || res.ArtifactsDeferred != 7 {
+		t.Fatalf("pulled=%d deferred=%d, want 3 and 7", res.ArtifactsPulled, res.ArtifactsDeferred)
+	}
+
+	res, err = SyncFrom(ctx, local.ix, peer, Options{MaxArtifactBytes: 1})
+	if err != nil {
+		t.Fatalf("SyncFrom (byte cap): %v", err)
+	}
+	if res.ArtifactsPulled != 1 || res.ArtifactsDeferred != 6 {
+		t.Fatalf("byte cap: pulled=%d deferred=%d, want 1 and 6", res.ArtifactsPulled, res.ArtifactsDeferred)
+	}
+}
+
+func TestSubtractSetsMatchesSubtract(t *testing.T) {
+	a := []string{"a", "b", "c", "d"}
+	got := subtractSets(a, map[string]struct{}{"a": {}}, map[string]struct{}{"c": {}})
+	if len(got) != 2 || got[0] != "b" || got[1] != "d" {
+		t.Fatalf("subtractSets = %v, want [b d]", got)
+	}
+}

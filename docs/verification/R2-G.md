@@ -149,3 +149,26 @@ Count check: 17 HIGH = G115 x11 (rows 1, 2, 4, 5, 6 to 10 covering six unzip occ
 ## Rollback
 
 Delete `.github/workflows/release-dryrun.yml`, `.github/workflows/sast.yml`, and `scripts/release/`. Revert the `docs/RELEASE.md` status line and the R2-G section. Remove `docs/verification/R2-G.md`. Nothing was published, tagged, or released, so no external state needs cleaning up.
+
+## R2-G SAST remediation
+
+Result: `gosec@v2.30.0 -severity high -quiet -exclude-rules='.*internal/eval/stats\.go:G404' ./...` exits 0 (HIGH = 0) on the working tree, run on Windows (so `proc_windows.go` is analyzed). No `#nosec` anywhere. bandit `-lll`: 0 HIGH. semgrep was not run (not installed on this Windows host); the earlier 0 ERROR result on the base snapshot stands, and the one WARNING (`math-random-used`, stats.go) is the same justified item as below. Row numbers refer to the findings table above.
+
+| Rows | Finding | Resolution | Test |
+|---|---|---|---|
+| 6-10 | `unzip.go` int64 to uint64 limit conversions | `ZipLimits.resolve()` already rejects negatives (zero = default, documented). All conversions now go through `nonNeg()`, which maps a negative to 0 (strictest cap), so a bad value can never wrap into a huge allowance. | `TestZipLimitsRejectEachNegativeField`, `TestZipLimitsRejectNegativeValues`, `TestZipLimitsCapsStillApplyAfterValidation`, `TestNonNegNeverWrapsToHugeAllowance` |
+| 15 | `submission.go` walk + ReadFile race | `LoadSubmissions` walks `os.OpenRoot(dir).FS()` and reads through the same root, so no path leaves the directory. Symlinks and other non-regular entries are refused with `ErrSchema`. | `TestLoadSubmissionsRefusesSymlink` |
+| 16 | `run.go` walk + ReadFile race | `writeBundleIndex` indexes through `indexTop` (os.Root, regular files only; symlinks are an error). | `TestWriteBundleIndexRefusesSymlink`, `TestWriteBundleIndexRegularFiles`, existing `TestBundleIndexMatchesFiles` |
+| 1 | `proc_windows.go` int64(uintptr) | Compared as `uint64(peak) >= uint64(maxMemory)`; `maxMemory > 0` is checked earlier in the function. | existing contribute tests (not Windows-job specific) |
+| 2 | `proc_windows.go` uint32(Pid) | Pid masked to 31 bits (`&0x7FFFFFFF`); PIDs are DWORD and never reach that range. | none (needs a live Windows job object) |
+| 3 | `proc_windows.go` taskkill exec | Path now comes from `windows.GetSystemDirectory()` instead of the `SYSTEMROOT` env var. Argv form, constant arguments. | none (fallback path only) |
+| 4, 5 | `canonical.go` uint16 conversions | Masked (`r&0xFFFF`, `(r>>10)&0x3FF`); the surrogate and BMP cases are merged with no behavior change. | existing `protocol` canonical tests (UTF-16 key ordering) |
+| 11 | `stats.go` uint(m) | `den = 2^m` computed with `big.Int.Exp(2, m)`; no conversion. | existing McNemar tests |
+| 13 | `site.go` WriteFile(outDir/...) | Manifest written with `os.Root.WriteFile` via `writeInRoot`. | existing site tests |
+| 14 | `export.go` os.Open(path) | `fileSHA256` opens through `os.Root` on the file's directory. | existing cmd/abundance export tests |
+| 12 | `stats.go:40` G404 | **Justified exclusion**, G404 only, for `internal/eval/stats.go` only. The seeded PCG is the specification: the same seed and inputs must give the same interval. `crypto/rand` would make the report non-reproducible. Not a security use. Configured by `-exclude-rules` in `sast.yml` (both gosec steps), with a comment there. | existing `BootstrapCI95PPM` determinism tests |
+
+Notes and limits:
+- The two symlink tests skip on this Windows host (no symlink privilege). They were run as a linux/amd64 test binary under WSL and passed there. CI (ubuntu) runs them for real.
+- Rows 2 and 3 have no direct test; they are Windows-only syscall paths.
+- The 7-day artifact `gosec-all.json` still records every severity (MEDIUM/LOW unchanged, including G304 and G301/G306 class items not triaged here).

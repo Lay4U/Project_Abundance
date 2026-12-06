@@ -98,3 +98,33 @@ func TestContributeStopWritesARequestAndRejectsUnknownSubcommands(t *testing.T) 
 		t.Fatal("verify without --result must fail")
 	}
 }
+
+func TestConsentTrustFlagsBindCreatorsAndVerifiers(t *testing.T) {
+	dir := t.TempDir()
+	cid := "sha256:" + strings.Repeat("c", 64)
+	k1, k2 := strings.Repeat("a1", 32), strings.Repeat("b2", 32)
+	code, _, errOut := runAbundance(t, "consent", "set", "--data-dir", dir,
+		"--approve-creator", cid+"="+k1, "--trust-verifier", k1+"=lab-a,"+k2)
+	if code != 0 {
+		t.Fatalf("consent set: %d %s", code, errOut)
+	}
+	c, err := policy.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := c.ApprovedCreator(cid); !ok || got != k1 || !c.ApprovesCampaign(cid) {
+		t.Fatalf("creator binding lost: %+v", c)
+	}
+	if ops := c.VerifierOperators(); len(ops) != 2 || ops[k1] != "lab-a" || ops[k2] != "" {
+		t.Fatalf("trust list = %+v", c.TrustedVerifiers)
+	}
+	if code, _, _ := runAbundance(t, "consent", "set", "--data-dir", dir, "--untrust-verifier", k1); code != 0 {
+		t.Fatalf("untrust failed")
+	}
+	if c, _ = policy.Load(dir); len(c.TrustedVerifiers) != 1 || c.TrustedVerifiers[0].Key != k2 {
+		t.Fatalf("after untrust = %+v", c.TrustedVerifiers)
+	}
+	if code, _, _ := runAbundance(t, "consent", "set", "--data-dir", dir, "--trust-verifier", "nothex"); code == 0 {
+		t.Fatalf("a malformed verifier key was accepted")
+	}
+}

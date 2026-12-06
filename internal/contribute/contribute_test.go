@@ -109,8 +109,9 @@ func syncFrom(t *testing.T, to, from *Node) {
 func stateOf(t *testing.T, n *Node, campaignID, taskID string) state.TaskState {
 	t.Helper()
 	view, err := state.FromIndex(context.Background(), n.Index, campaignID, state.Options{
-		ApproveCampaign: func(string) bool { return true },
-		NetworkID:       protocol.DefaultNetworkID,
+		ApproveCampaign:  func(string) bool { return true },
+		TrustedVerifiers: trustedFromIndex(t, n, campaignID),
+		NetworkID:        protocol.DefaultNetworkID,
 	})
 	if err != nil {
 		t.Fatalf("FromIndex: %v", err)

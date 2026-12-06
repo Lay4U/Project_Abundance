@@ -77,9 +77,10 @@ def test_paid_run_against_a_loopback_fake_writes_no_secret_and_stops_at_budget(t
             {
                 "adapter": "openai-compatible",
                 "allow_paid": True,
-                # Each call reserves about 100 micro-USD and settles about 2, so a
-                # 120 micro-USD budget stops the run partway through the fixture.
-                "budget_micros": 120,
+                # Each call reserves about 130 micro-USD (prompt bytes + 32 template
+                # tokens + 8 output) and settles about 2, so a 160 micro-USD budget
+                # stops the run partway through the fixture.
+                "budget_micros": 160,
                 "openai": {
                     "base_url": fake.base_url,
                     "model": "fake",
