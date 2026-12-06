@@ -1,0 +1,76 @@
+# SIMULATED multi-network lab (R2-E). See docs/verification/R2-E.md.
+#
+# Runs scripts/netns/lab.sh on a GitHub-hosted Ubuntu runner: network namespaces,
+# veth pairs, and iptables NAT emulate home networks on one host. Nothing here
+# reaches a real network. Results are a simulation, not independent-operator evidence.
+#
+# Trust boundary: runs on push to main, on manual dispatch, and weekly. It never
+# uses pull_request_target and never reads repository secrets. The only token is
+# the default GITHUB_TOKEN, and it is read-only.
+#
+# Every `uses:` is pinned to the same full commit SHA as ci.yml.
+name: netlab
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "internal/p2p/**"
+      - "cmd/abundance/**"
+      - "tests/netlab/**"
+      - "scripts/netns/**"
+      - ".github/workflows/netlab.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netlab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    name: simulated netns lab
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build abundance and seed helper
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p "$RUNNER_TEMP/netlab-bin"
+          go build -o "$RUNNER_TEMP/netlab-bin/abundance" ./cmd/abundance
+          go build -o "$RUNNER_TEMP/netlab-bin/seed" ./tests/netlab/seed
+
+      - name: Run simulated lab
+        env:
+          LAB_BIN: ${{ runner.temp }}/netlab-bin/abundance
+          LAB_SEED: ${{ runner.temp }}/netlab-bin/seed
+          LAB_OUT: ${{ runner.temp }}/netlab-out
+          LAB_SYNC_WAIT: "240"
+        run: sudo -E bash scripts/netns/lab.sh
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: netlab-results
+          path: ${{ runner.temp }}/netlab-out
+          if-no-files-found: warn
+          retention-days: 30
