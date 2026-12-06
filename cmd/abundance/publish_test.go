@@ -84,8 +84,18 @@ func TestCampaignPublishWithYesRecordsCampaignAndTaskEvents(t *testing.T) {
 func TestCampaignPublishRefusesPrivateContentEvenWithYes(t *testing.T) {
 	var out, errOut bytes.Buffer
 	data := nodeDir(t)
+	// Build the private/ content explicitly: the repository's private/ directory is
+	// gitignored, so a clean checkout (CI) has none and this test used to pass only
+	// on a machine that happened to hold the held-out answers.
+	dir := publicCampaignCopy(t)
+	if err := os.MkdirAll(filepath.Join(dir, "private"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "private", "heldout_answers.jsonl"), []byte("{\"id\":\"x\",\"answer\":\"y\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	code := cmdCampaignPublish(strings.NewReader("y\n"), &out, &errOut,
-		[]string{"--dir", cliCampaign, "--data-dir", data, "--yes"})
+		[]string{"--dir", dir, "--data-dir", data, "--yes"})
 	if code != 1 {
 		t.Fatalf("exit %d, want 1 for a campaign with private/", code)
 	}
