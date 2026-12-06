@@ -35,7 +35,7 @@ jobs:
   lab:
     name: simulated netns lab
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     defaults:
       run:
         shell: bash

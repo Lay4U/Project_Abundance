@@ -7,10 +7,15 @@
 //
 // usage: seed -data-dir DIR -title TITLE
 // stdout: the campaign id on one line.
+//
+// usage: seed -data-dir DIR -has CAMPAIGN_ID
+// stdout: the number of events the node holds for that campaign. The index is
+// opened read-only, so this works while the node is running.
 package main
 
 import (
 	"context"
+	"database/sql"
 	"flag"
 	"fmt"
 	"os"
@@ -20,6 +25,8 @@ import (
 	"github.com/project-abundance/abundance/internal/p2p"
 	"github.com/project-abundance/abundance/internal/store"
 	"github.com/project-abundance/abundance/protocol"
+
+	_ "modernc.org/sqlite"
 )
 
 // File names inside a node data directory, as written by `abundance init`.
@@ -40,8 +47,12 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("seed", flag.ContinueOnError)
 	dir := fs.String("data-dir", "", "node data directory (must exist and not be running)")
 	title := fs.String("title", "", "campaign title; also used in the manifest and dataset")
+	has := fs.String("has", "", "print how many events the node holds for this campaign id (read-only)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *dir != "" && *has != "" {
+		return countCampaign(filepath.Join(*dir, indexFile), *has)
 	}
 	if *dir == "" || *title == "" {
 		return fmt.Errorf("-data-dir and -title are required")
@@ -73,5 +84,21 @@ func run(args []string) error {
 		return fmt.Errorf("publish: %w", err)
 	}
 	fmt.Println(campaignID)
+	return nil
+}
+
+// countCampaign prints the number of events stored for campaignID, reading the
+// index read-only so a running node is not disturbed.
+func countCampaign(indexPath, campaignID string) error {
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(indexPath)+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return fmt.Errorf("index: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE campaign_id = ?`, campaignID).Scan(&n); err != nil {
+		return fmt.Errorf("count: %w", err)
+	}
+	fmt.Println(n)
 	return nil
 }

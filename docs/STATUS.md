@@ -1189,3 +1189,24 @@ First CI runs on GitHub-hosted runners exposed three defects, all fixed:
 CI run on 714a4bd: **all jobs success** — test (ubuntu/macOS/windows), go race detector (ubuntu, `CGO_ENABLED=1`), supply-chain and workflow audit (govulncheck gate with GO-2024-3218 allowlisted, pip-audit, zizmor): https://github.com/Lay4U/Project_Abundance/actions/runs/47571274908
 
 G0 Local is therefore **PASS** for the tested scope (clean CI checkout, 3 OS, race on Linux). Unix-only key-file/process-group tests ran on the ubuntu/macOS jobs. Dependabot opened update PRs; they are not auto-merged and need owner review.
+
+
+## v0.7 round 2 — simulations and remaining work (2026-12-06)
+
+External resources (independent operators, approved paid model, independent human review) are unavailable, so they were replaced by **simulations, labelled SIMULATED everywhere**. A simulation never upgrades a real-world acceptance row to PASS.
+
+| Item | Result | Evidence |
+|---|---|---|
+| R2-A import hardening (zip bomb, traversal, duplicates, symlinks; mirror MIME/licence) | done | docs/verification/R2-A.md |
+| R2-B per-peer rate limits, gossip budget, AutoNAT v2 telemetry, `start --telemetry` | done | R2-B.md |
+| R2-C worker memory cap (Windows job object, Linux prlimit), result-hash split, operator id | done (macOS: no cap) | R2-C.md |
+| R2-D `campaign publish`, imported-result scoring, `eval generate` S1–S4 | done | R2-D.md |
+| R2-E multi-network NAT lab | **SIMULATED PASS N1–N7**; DCUtR works through port-preserving NAT, fails through symmetric NAT, as expected | R2-E.md addendum |
+| R2-F real tiny model (Ollama 0.40.21, qwen2.5:0.5b, Apache-2.0) S1–S4 on dev | **SIMULATED** smoke passes in CI; not capability evidence | R2-F.md |
+| R2-G reproducible release dry-run, SBOM, ephemeral minisign; SAST (gosec, bandit, semgrep) | done; gosec HIGH 0 (one documented G404 exclusion) | R2-G.md |
+| R2-H independent security review | AI reviewer outside the authoring agents: 5 HIGH, 1 MED, 3 LOW, all HIGH/MED fixed with regression tests; **human independent review still BLOCKED** | R2-H-review.md |
+| Flaky tests | 3 root-caused and fixed (artifact wait, ledger lock queue, worker start margin) | R2-FLAKES.md |
+
+Security-relevant behaviour changes in this round: campaign approvals bind to the creator key; verification counts only locally trusted verifier keys (default: none, so nothing is `reproduced` until a node trusts verifiers); held-out v1 of collective-eval-v1 is marked compromised and replaced by a salted-commitment v2; the worker refuses HTTP redirects.
+
+Still BLOCKED (needs people or money): runs across real independent networks and operators, a real approved model evaluation on held-out data, an independent human security review, a signed release.

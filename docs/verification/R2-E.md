@@ -99,3 +99,20 @@ Only the dry-run and lint results above. The workflow has not run. `Status` stay
 ## Rollback
 
 Delete `scripts/netns/`, `tests/netlab/seed/`, `.github/workflows/netlab.yml`, and `docs/verification/R2-E.md`. Nothing else in the repository depends on them. `git checkout -- .` is not needed: this change adds new files only.
+
+## Addendum (supervisor, 2026-12-06): first real runs and the fixes they needed
+
+The lab was run end to end on Linux (WSL2 Ubuntu 24.04, kernel 6.6, iproute2 6.1, iptables 1.8.10 nf_tables) with binaries cross-built from the repository, and on the GitHub `netlab` workflow. Each defect below was found by a run and root-caused before it was fixed:
+
+| Symptom | Root cause | Fix |
+|---|---|---|
+| `Cannot find device "up"` (first CI run) | the carrier uplink interface was named `up`, which `ip` parses as a keyword | renamed to `cgnup` |
+| bring-up "listen address not seen" | `start` prints listen addresses once, before any relay reservation, so the `/p2p-circuit` address never appears in the log | `circuit_addr`: wait for the `relay_reservation reserved` telemetry line, then build `<relay>/p2p-circuit/p2p/<id>` |
+| peer id mismatch / stale ids on reruns | logs are appended and the first match was read | output directory cleaned per scenario |
+| DCUtR never attempted, AutoNAT v2 silent | the "internet" used 203.0.113.0/24 (TEST-NET-3), which go-multiaddr lists as unroutable; go-libp2p hole punching only uses `manet.IsPublicAddr` addresses | internet segment moved to 11.42.0.0/24 inside the isolated namespace (no uplink, nothing leaves the host) |
+| DCUtR "protocols not supported" | the DCUtR handler is registered only after a host has an observed public address, which needs 4 distinct observers (`observedaddrs.ActivationThresh`); NAT'd nodes saw 2 | two public observer nodes added; N5 waits for an AutoNAT v2 result, then restarts the probe so relayed connections reopen |
+| DCUtR "connection refused" | a bare Linux NAT router answers a stray SYN with RST, which aborts TCP simultaneous open; consumer routers drop it | NAT routers drop unsolicited inbound on the WAN (conntrack ESTABLISHED,RELATED accepted) |
+| N7 "leak" | the check compared event counts assuming NAT'd G2 nodes could not sync without the G1 relay; once hole punching worked they synced directly | leak check by campaign membership (`seed -has`, read-only index query) |
+| N7 killed | local runner `timeout 600` | local timeout raised; CI job timeout 30 → 50 min |
+
+**Result (SIMULATED, one host, small N):** N1–N7 PASS. DCUtR, per NAT'd node toward the probe: endpoint-independent 2 successes, port-restricted 2, symmetric (`--random-fully`) 0, double NAT behind a symmetric carrier 0; 8 successes in 62 attempts across all pairs. This matches the expected behaviour (port-preserving NAT can be punched, random-port NAT cannot); it is not a success-rate measurement and is not comparable to the ~70% literature figure. Real-network rows N1, N3, N5 remain BLOCKED on independent operators.

@@ -2,9 +2,12 @@
 # scripts/netns/lab.sh - R2-E SIMULATED multi-network lab on Linux network namespaces.
 #
 # SIMULATED: home networks are emulated with iptables NAT inside network namespaces
-# on one Linux host. Nothing leaves the host: addresses are private (10.20.0.0/16,
-# 100.64.0.0/10) or documentation-only (203.0.113.0/24, TEST-NET-3), and in N3 the
-# node namespaces may only reach those ranges. See docs/verification/R2-E.md.
+# on one Linux host. Nothing leaves the host: the simulated internet is a bridge in
+# its own namespace with no uplink. Homes use private ranges (10.20.0.0/16,
+# 100.64.0.0/10). The internet segment uses 11.42.0.0/24 on purpose: libp2p treats
+# documentation ranges (TEST-NET-1/2/3) as unroutable, so hole punching and AutoNAT
+# would never start on them. In N3 node namespaces may only reach the lab ranges.
+# See docs/verification/R2-E.md.
 #
 # Usage:
 #   sudo -E bash scripts/netns/lab.sh          run the lab (root; ip, iptables, jq, go)
@@ -27,21 +30,26 @@ WORK=${LAB_WORK:-$(mktemp -d "${RUNNER_TEMP:-/tmp}/netlab.XXXXXX")}
 LAB_BIN=${LAB_BIN:-}
 LAB_SEED=${LAB_SEED:-}
 
-RELAY_IP=203.0.113.10
-PUB_IP=203.0.113.40
-INET_GW=203.0.113.1
-CARRIER_WAN_IP=203.0.113.30
-declare -A WAN_IP=([eim]=203.0.113.21 [prc]=203.0.113.22 [sym]=203.0.113.23 [prb]=203.0.113.24 [late]=203.0.113.25)
+RELAY_IP=11.42.0.10
+PUB_IP=11.42.0.40
+# Observer nodes: libp2p only trusts an observed (NAT-mapped) address once 4 distinct
+# peers report it (observedaddrs.ActivationThresh), and hole punching starts only after
+# the host has such a public address. Relay and pub alone are 2 observers.
+OBS1_IP=11.42.0.50
+OBS2_IP=11.42.0.51
+INET_GW=11.42.0.1
+CARRIER_WAN_IP=11.42.0.30
+declare -A WAN_IP=([eim]=11.42.0.21 [prc]=11.42.0.22 [sym]=11.42.0.23 [prb]=11.42.0.24 [late]=11.42.0.25)
 declare -A LAN_OCT=([eim]=1 [prc]=2 [sym]=3 [cgn]=4 [prb]=5 [late]=6)
 declare -A NAT_KIND=([eim]=eim [prc]=prc [sym]=sym [prb]=prc [late]=prc)
 declare -A NODE_NS PIDS START_ARGS
 NS_ALL=()
 SCN=""
 # Partition groups (N7). The relay sits with G1, so G2 cannot reach it at all.
-G1_NS=(lab-relay lab-pub lab-r-eim lab-n-eim lab-r-prc lab-n-prc)
-G2_NS=(lab-r-sym lab-n-sym lab-carrier lab-r-cgn lab-n-cgn lab-r-prb lab-n-prb)
-G1_PUB=("$RELAY_IP" "$PUB_IP" 203.0.113.21 203.0.113.22)
-G2_PUB=(203.0.113.23 "$CARRIER_WAN_IP" 203.0.113.24)
+G1_NS=(lab-relay lab-pub lab-obs1 lab-r-eim lab-n-eim lab-r-prc lab-n-prc)
+G2_NS=(lab-obs2 lab-r-sym lab-n-sym lab-carrier lab-r-cgn lab-n-cgn lab-r-prb lab-n-prb)
+G1_PUB=("$RELAY_IP" "$PUB_IP" "$OBS1_IP" 11.42.0.21 11.42.0.22)
+G2_PUB=("$OBS2_IP" 11.42.0.23 "$CARRIER_WAN_IP" 11.42.0.24)
 
 log() { printf '[lab %s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 dry() { [[ $LAB_DRY_RUN == 1 ]]; }
@@ -89,6 +97,13 @@ public_node() { # NAME IP: a node with a public address on the internet segment 
 nat_router() {
   local ns=$1 ifc=$2 kind=$3 impl
   run ip netns exec "$ns" sysctl -qw net.ipv4.ip_forward=1
+  # Like a consumer router: unsolicited inbound packets on the WAN side are dropped
+  # silently. Without this the Linux router answers a stray SYN with a RST, which
+  # aborts TCP simultaneous open during a hole punch ("connection refused").
+  ipt "$ns" -A INPUT -i "$ifc" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  ipt "$ns" -A INPUT -i "$ifc" -j DROP
+  ipt "$ns" -A FORWARD -i "$ifc" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  ipt "$ns" -A FORWARD -i "$ifc" -j DROP
   case $kind in
     eim)
       if ipt "$ns" -t nat -A POSTROUTING -o "$ifc" -j FULLCONENAT 2>/dev/null; then
@@ -125,6 +140,8 @@ build_topology() {
   ipn lab-inet addr add "$INET_GW/24" dev brinet
   public_node relay "$RELAY_IP"
   public_node pub "$PUB_IP"
+  public_node obs1 "$OBS1_IP"
+  public_node obs2 "$OBS2_IP"
 
   local h
   for h in eim prc sym prb late; do
@@ -181,7 +198,7 @@ egress_lockdown() {
   ipt "$ns" -A OUTPUT -o lo -j ACCEPT
   ipt "$ns" -A OUTPUT -d 10.0.0.0/8 -j ACCEPT
   ipt "$ns" -A OUTPUT -d 100.64.0.0/10 -j ACCEPT
-  ipt "$ns" -A OUTPUT -d 203.0.113.0/24 -j ACCEPT
+  ipt "$ns" -A OUTPUT -d 11.42.0.0/24 -j ACCEPT
   ipt "$ns" -A OUTPUT -j DROP
 }
 
@@ -194,6 +211,16 @@ init_node() { # NAME: key, index and operator id (an independent operator)
 
 seed_node() { # NAME TITLE: publish one campaign into a stopped node's data dir
   run "$LAB_SEED" -data-dir "$(data_dir "$1")" -title "$2" >/dev/null
+}
+
+seed_campaign() { # NAME TITLE: like seed_node, but print the new campaign id
+  if dry; then echo DRYCAMPAIGN; return 0; fi
+  "$LAB_SEED" -data-dir "$(data_dir "$1")" -title "$2"
+}
+
+campaign_events() { # NAME CAMPAIGN_ID: events the node holds for that campaign (read-only)
+  if dry; then echo 0; return 0; fi
+  "$LAB_SEED" -data-dir "$(data_dir "$1")" -has "$2" 2>/dev/null || echo error
 }
 
 start_node() { # NAME [ARGS...]: start abundance in the node namespace, in background
@@ -209,7 +236,7 @@ start_node() { # NAME [ARGS...]: start abundance in the node namespace, in backg
     return 0
   fi
   mkdir -p "$logdir" "$teldir"
-  ip netns exec "$ns" "$LAB_BIN" start --data-dir "$dir" --listen /ip4/0.0.0.0/tcp/4001 --quiet \
+  ip netns exec "$ns" "$LAB_BIN" start --data-dir "$dir" --listen /ip4/0.0.0.0/tcp/4001 --listen /ip4/0.0.0.0/udp/4001/quic-v1 --quiet \
     --telemetry "$teldir/$name.jsonl" "$@" >>"$logdir/$name.out" 2>>"$logdir/$name.err" &
   PIDS[$name]=$!
 }
@@ -330,14 +357,18 @@ bring_up_base() {
   R=$(listen_addr relay "/ip4/$RELAY_IP/") || return 1
   start_node pub
   PUBA=$(listen_addr pub "/ip4/$PUB_IP/") || return 1
-  start_node prb --relay "$R" --peer "$R" --peer "$PUBA"
+  start_node obs1
+  OBS1A=$(listen_addr obs1 "/ip4/$OBS1_IP/") || return 1
+  start_node obs2
+  OBS2A=$(listen_addr obs2 "/ip4/$OBS2_IP/") || return 1
+  start_node prb --relay "$R" --peer "$R" --peer "$PUBA" --peer "$OBS1A" --peer "$OBS2A"
   # `start` prints listen addresses once, before any relay reservation exists, so the
   # circuit address is built from the relay address once telemetry shows the reservation.
   PRBC=$(circuit_addr prb "$R") || return 1
   PRBID=$(peer_id prb)
   local h
   for h in eim prc sym cgn; do
-    start_node "$h" --relay "$R" --peer "$R" --peer "$PUBA" --peer "$PRBC"
+    start_node "$h" --relay "$R" --peer "$R" --peer "$PUBA" --peer "$OBS1A" --peer "$OBS2A" --peer "$PRBC"
   done
 }
 
@@ -366,7 +397,16 @@ scenario_base() { # N1 (connect) and N5 (per-NAT stage telemetry)
     "6 independent operators (own key, data dir, operator id); target $TARGET events" "$ms" "$stages"
 
   # N5: telemetry per NAT type, measured against the probe node prb (port-restricted).
-  pause 30
+  # libp2p registers the DCUtR handler only once a host has a confirmed public
+  # (observed) address, and attempts a hole punch once, when a relayed connection
+  # opens. Wait until the NAT'd nodes report an AutoNAT v2 result for an address
+  # (proof that an observed address exists), then restart the probe so every node
+  # opens a fresh relayed connection to it.
+  for n in eim prc sym cgn; do
+    poll_until 90 grep -q '"stage":"autonat_v2"' "$OUT_DIR/telemetry/$n.jsonl" || log "N5: $n never reported an observed address"
+  done
+  restart_node prb
+  pause 45
   for n in eim prc sym cgn pub; do
     s=$(stage_summary "$n" "$PRBID")
     local st=PASS
@@ -394,7 +434,7 @@ scenario_n2() { # founder process and namespace deleted; the others keep going
   stop_node eim
   seed_node eim campaign-after-founder-off
   restart_node eim
-  EIMC=$(listen_addr eim "/ip4/$RELAY_IP/.*p2p-circuit") || ok=0
+  EIMC=$(circuit_addr eim "$R") || ok=0
   TARGET=$(events eim)
   t0=$(now_ms)
   for h in prb prc sym cgn; do restart_node "$h" --peer "${EIMC:-$R}"; done
@@ -462,7 +502,7 @@ scenario_n6() { # archive restore after origin deletion
   run rm -rf "$(data_dir pub)"
   unset "NODE_NS[pub]"
 
-  EIMC=$(listen_addr eim "/ip4/$RELAY_IP/.*p2p-circuit") || ok=0
+  EIMC=$(circuit_addr eim "$R") || ok=0
   t0=$(now_ms)
   start_node late --relay "$R" --peer "$R" --peer "${EIMC:-$R}"
   poll_until "$LAB_SYNC_WAIT" has_events late "$TARGET" || ok=0
@@ -483,16 +523,20 @@ scenario_n7() { # partition G1={relay,pub,eim,prc} / G2={sym,cgn,prb}, then heal
   base=$(events pub)
 
   partition -I
-  stop_node eim; seed_node eim campaign-n7-g1; restart_node eim
-  stop_node prb; seed_node prb campaign-n7-g2; restart_node prb
+  local c1 c2
+  stop_node eim; c1=$(seed_campaign eim campaign-n7-g1); restart_node eim
+  stop_node prb; c2=$(seed_campaign prb campaign-n7-g2); restart_node prb
   poll_until 60 has_events eim $((base + 1)) || ok=0
   poll_until 60 has_events prb $((base + 1)) || ok=0
   pause 20
   e_eim=$(events eim); e_prb=$(events prb)
+  # No leak means no node holds the other group's campaign. Within a group, nodes
+  # may or may not have synced (G2 nodes are NAT'd and lost the G1 relay; they sync
+  # only over direct, hole-punched connections), so counts are not compared.
   no_leak=1
   if ! dry; then
-    [[ $(events pub) == "$e_eim" && $(events prc) == "$e_eim" ]] || no_leak=0
-    [[ $(events sym) == "$base" && $(events cgn) == "$base" ]] || no_leak=0
+    for n in pub prc eim; do [[ $(campaign_events "$n" "$c2") == 0 ]] || no_leak=0; done
+    for n in sym cgn prb; do [[ $(campaign_events "$n" "$c1") == 0 ]] || no_leak=0; done
   fi
   [[ $no_leak == 1 ]] || ok=0
 
